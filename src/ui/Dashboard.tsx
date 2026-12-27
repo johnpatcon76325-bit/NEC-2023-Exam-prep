@@ -83,7 +83,7 @@ export function Dashboard({ state, today, queuedMisses, onStart, onResume, onRes
         <div className="card-head">
           <h2>Wire Lab</h2>
         </div>
-        <p className="stat-hint">Cartoon thumb-tap wiring jobs: ATS, 400A, 3-way, gauges, and grounding.</p>
+        <p className="stat-hint">Visual lug-to-lug wiring bench: ATS, 400A, 3-way, gauges, and grounding.</p>
         <button className="secondary wl-open" type="button" data-testid="open-wirelab" onClick={onOpenWireLab}>
           <span className="primary-title">Open Wire Lab</span>
         </button>

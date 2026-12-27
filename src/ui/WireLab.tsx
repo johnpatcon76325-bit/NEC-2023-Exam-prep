@@ -2,16 +2,61 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { todayKey } from '../domain/progress.ts'
 import { generateSession } from '../wirelab/generate.ts'
 import { emptyPlay, gradeScenario } from '../wirelab/grade.ts'
-import { clearStep, currentStage, selectItem, selectLoad, tapAssign, tapTarget, tapTerminal, undoPlay } from '../wirelab/play.ts'
+import {
+  clearPlay,
+  enterSimulate,
+  exitSimulate,
+  removeWire,
+  selectItem,
+  setBreaker,
+  setColor,
+  setGauge,
+  setTool,
+  setUtility,
+  tapBreaker,
+  tapPvcDevice,
+  tapTerminal,
+  tapZone,
+  toggleSwitch,
+  undoPlay,
+} from '../wirelab/play.ts'
 import { freshSeed } from '../wirelab/rng.ts'
+import { simulateCircuit } from '../wirelab/simulate.ts'
 import { recordWireLabSession } from '../wirelab/storage.ts'
-import type { GradeReport, PlacementState, WireLabMiss, WireLabSession, WireLabStats } from '../wirelab/types.ts'
-import { Scene } from './wirelab/Scene.tsx'
+import type { GradeReport, Orientation, PlacementState, WireColor, WireLabMiss, WireLabSession, WireLabStats } from '../wirelab/types.ts'
+import { Workbench } from './wirelab/Workbench.tsx'
 
 interface WireLabProps {
   stats: WireLabStats
   onStats: (stats: WireLabStats) => void
   onBusy: (busy: boolean) => void
+}
+
+const COLORS: Array<{ id: WireColor; label: string }> = [
+  { id: 'black', label: 'Black L1' },
+  { id: 'red', label: 'Red L2' },
+  { id: 'white', label: 'White N' },
+  { id: 'green', label: 'Green G' },
+]
+
+function readSeed(): number {
+  const raw = new URLSearchParams(window.location.search).get('seed')
+  const parsed = raw ? Number(raw) : NaN
+  return Number.isFinite(parsed) ? parsed : freshSeed()
+}
+
+function useOrientation(): Orientation {
+  const [orientation, setOrientation] = useState<Orientation>(() =>
+    window.innerWidth > window.innerHeight ? 'landscape' : 'portrait',
+  )
+  useEffect(() => {
+    function update() {
+      setOrientation(window.innerWidth > window.innerHeight ? 'landscape' : 'portrait')
+    }
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+  return orientation
 }
 
 export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
@@ -21,8 +66,10 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
   const [report, setReport] = useState<GradeReport | null>(null)
   const [results, setResults] = useState<Array<{ passed: boolean; misses: WireLabMiss[] }>>([])
   const [done, setDone] = useState(false)
+  const [schematicOpen, setSchematicOpen] = useState(false)
   const feedbackRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const orientation = useOrientation()
 
   useEffect(() => {
     if (report) feedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -33,34 +80,24 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
   }, [index, session?.seed, done])
 
   const scenario = session?.scenarios[index] ?? null
-  const stage = scenario ? currentStage(scenario, play) : 1
-  const tray = useMemo(() => {
-    if (!scenario) return []
-    if (scenario.mode !== 'place') return scenario.tray
-    if (scenario.kind === 'meterGround') {
-      if (stage === 1) return scenario.tray.filter((item) => item.group === 'pvc')
-      if (stage === 2) return scenario.tray.filter((item) => item.group === 'wire')
-      return scenario.tray.filter((item) => item.group === 'wire' || item.group === 'bond')
-    }
-    if (stage === 1) return scenario.tray.filter((item) => item.group === 'equipment')
-    if (stage === 2) return scenario.tray.filter((item) => item.group === 'pvc')
-    return scenario.tray.filter((item) => item.group === 'wire' || item.group === 'bond')
-  }, [scenario, stage])
+  const snapshot = useMemo(() => (scenario && play.simulating ? simulateCircuit(scenario, play) : null), [scenario, play])
 
   function start() {
-    const next = generateSession(freshSeed())
+    const next = generateSession(readSeed())
     setSession(next)
     setIndex(0)
-    setPlay(emptyPlay())
+    setPlay(emptyPlay(next.scenarios[0]))
     setReport(null)
     setResults([])
     setDone(false)
     onBusy(true)
   }
 
-  function check() {
+  function simulate() {
     if (!scenario) return
-    setReport(gradeScenario(scenario, play))
+    const nextPlay = enterSimulate(play)
+    setPlay(nextPlay)
+    setReport(gradeScenario(scenario, nextPlay))
   }
 
   function advance() {
@@ -95,9 +132,10 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
       setDone(true)
       return
     }
+    const nextScenario = session.scenarios[index + 1]
     setResults(nextResults)
     setIndex(index + 1)
-    setPlay(emptyPlay())
+    setPlay(emptyPlay(nextScenario))
     setReport(null)
   }
 
@@ -106,10 +144,10 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
       <div data-testid="wirelab-home">
         <header className="topbar">
           <div>
-            <p className="brand-kicker">Thumb-tap lab</p>
+            <p className="brand-kicker">Visual wiring bench</p>
             <h1>Wire Lab</h1>
             <p className="lede">
-              Five randomized cartoon wiring jobs. Tap a piece, then tap the bay, lug, or terminal. Layouts change every session.
+              Five randomized jobs on a dotted-grid wall. Mount the ATS, snap PVC, then tap lug to lug with real colored wires. Hit SIMULATE to flip switches and test the live circuit.
             </p>
           </div>
         </header>
@@ -151,13 +189,15 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
           <section className="card">
             <h2>Missed items</h2>
             {misses.length === 0 ? (
-              <p className="muted">Every job passed. Start a new random 5 to reshuffle the bays.</p>
+              <p className="muted">Every job passed. Start a new random 5 to reshuffle the wall.</p>
             ) : (
               <ul className="miss-list">
                 {misses.map((miss, missIndex) => (
                   <li key={`${miss.title}-${missIndex}`}>
                     <span className="section-no">{miss.citation}</span>
-                    <p>{miss.scenarioTitle}: {miss.title}</p>
+                    <p>
+                      {miss.scenarioTitle}: {miss.title}
+                    </p>
                     <p className="muted tiny">{miss.explanation}</p>
                   </li>
                 ))}
@@ -187,10 +227,14 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
 
   if (!scenario) return null
 
+  const equipment = scenario.tray.filter((item) => item.group === 'equipment')
+  const pvc = scenario.tray.filter((item) => item.group === 'pvc')
+  const breakers = scenario.tray.filter((item) => item.group === 'breaker')
+
   return (
     <div className="quiz-frame wl-frame" data-testid="wirelab-play">
-      <div className="quiz-scroll" ref={scrollRef}>
-        <header className="quiz-top">
+      <div className="quiz-scroll wl-scroll" ref={scrollRef}>
+        <header className="quiz-top wl-play-top">
           <div className="row-between">
             <p className="brand-kicker">Wire Lab</p>
             <button
@@ -211,42 +255,42 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
           </div>
           <h2 className="wl-title">{scenario.title}</h2>
           <p className="lede">{scenario.prompt}</p>
-          <p className="muted tiny">{scenario.stages[stage - 1]}</p>
+          <button className="wl-schematic-toggle" type="button" data-testid="toggle-schematic" onClick={() => setSchematicOpen((open) => !open)}>
+            {schematicOpen ? 'Hide schematic' : 'Mini schematic'}
+          </button>
         </header>
 
-        <Scene
+        <Workbench
           scenario={scenario}
           play={play}
-          report={report}
-          stage={stage}
-          onTarget={(targetId) => setPlay((current) => tapTarget(scenario, current, targetId))}
+          orientation={orientation}
+          snapshot={snapshot}
+          schematicOpen={schematicOpen}
+          onZone={(zoneId) => setPlay((current) => tapZone(scenario, current, zoneId))}
+          onDevice={(deviceId) => setPlay((current) => tapPvcDevice(scenario, current, deviceId))}
           onTerminal={(terminalId) => setPlay((current) => tapTerminal(current, terminalId))}
-          onLoad={(loadId) => setPlay((current) => selectLoad(current, loadId))}
+          onPaddle={(switchId) => setPlay((current) => toggleSwitch(current, switchId))}
+          onBreaker={(loadId) => setPlay((current) => tapBreaker(current, loadId))}
+          onWire={(wireId) => setPlay((current) => removeWire(current, wireId))}
         />
 
-        <div className="wl-tray" data-testid="wirelab-tray">
-          {tray.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`wl-pill${play.selectedItemId === item.id ? ' is-selected' : ''}`}
-              data-testid={`tray-${item.id}`}
-              onClick={() => {
-                if (scenario.mode === 'assign') {
-                  setPlay((current) => tapAssign(current, item))
-                  return
-                }
-                setPlay((current) => selectItem(current, item.id))
-              }}
-            >
-              <span className="wl-swatch" style={{ background: item.swatch }} />
-              <span>
-                <strong>{item.label}</strong>
-                <em>{item.sublabel}</em>
-              </span>
-            </button>
-          ))}
-        </div>
+        {play.simulating && snapshot && (
+          <section className="wl-live" data-testid="simulate-status">
+            <p>
+              {snapshot.lightOn ? 'Light ON' : 'Light OFF'} · Outlet {snapshot.outletLive ? 'live' : 'dead'} · ATS {snapshot.atsSource}
+            </p>
+            {(scenario.kind === 'ats200' || scenario.kind === 'service400' || scenario.kind === 'meterGround') && (
+              <div className="wl-power-toggles">
+                <button className={play.utilityOn ? 'wl-chip is-on' : 'wl-chip'} type="button" data-testid="utility-on" onClick={() => setPlay((current) => setUtility(current, true))}>
+                  Utility ON
+                </button>
+                <button className={!play.utilityOn ? 'wl-chip is-on' : 'wl-chip'} type="button" data-testid="utility-off" onClick={() => setPlay((current) => setUtility(current, false))}>
+                  Generator outage
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
         {report && (
           <section
@@ -255,7 +299,7 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
             data-testid="wirelab-feedback"
             aria-live="polite"
           >
-            <p className="feedback-title">{report.passed ? 'Pass' : 'Fix Needed'}</p>
+            <p className="feedback-title">{report.scoreLabel} SCORE {report.passed ? `${index + 1}/${session.scenarios.length}` : '—'}</p>
             <ul className="miss-list">
               {report.checks.map((item) => (
                 <li key={item.id}>
@@ -271,27 +315,136 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
           </section>
         )}
       </div>
-      <div className="dock">
+
+      <div className="dock wl-dock">
+        {!play.simulating && (
+          <>
+            <div className="wl-mode-row">
+              {scenario.needsPlace && (
+                <button className={play.tool === 'place' ? 'wl-chip is-on' : 'wl-chip'} type="button" data-testid="tool-place" onClick={() => setPlay((current) => setTool(current, 'place'))}>
+                  Place
+                </button>
+              )}
+              {scenario.needsPvc && (
+                <button className={play.tool === 'pvc' ? 'wl-chip is-on' : 'wl-chip'} type="button" data-testid="tool-pvc" onClick={() => setPlay((current) => setTool(current, 'pvc'))}>
+                  PVC
+                </button>
+              )}
+              <button className={play.tool === 'wire' ? 'wl-chip is-on' : 'wl-chip'} type="button" data-testid="tool-wire" onClick={() => setPlay((current) => setTool(current, 'wire'))}>
+                Wire
+              </button>
+              {(scenario.kind === 'ats200' || scenario.kind === 'service400' || scenario.kind === 'meterGround') && (
+                <button className={play.tool === 'bond' ? 'wl-chip is-on' : 'wl-chip'} type="button" data-testid="tool-bond" onClick={() => setPlay((current) => setTool(current, 'bond'))}>
+                  MBJ
+                </button>
+              )}
+              {scenario.kind === 'gaugeMatch' && (
+                <button className={play.tool === 'breaker' ? 'wl-chip is-on' : 'wl-chip'} type="button" data-testid="tool-breaker" onClick={() => setPlay((current) => setTool(current, 'breaker'))}>
+                  Breaker
+                </button>
+              )}
+            </div>
+
+            {(play.tool === 'place' || play.tool === 'pvc') && (
+              <div className="wl-tray" data-testid="wirelab-tray">
+                {(play.tool === 'place' ? equipment : pvc).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`wl-pill${play.selectedItemId === item.id ? ' is-selected' : ''}`}
+                    data-testid={`tray-${item.id}`}
+                    onClick={() => setPlay((current) => selectItem(current, item.id))}
+                  >
+                    <span className="wl-swatch" style={{ background: item.swatch }} />
+                    <span>
+                      <strong>{item.label}</strong>
+                      <em>{item.sublabel}</em>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {play.tool === 'wire' && (
+              <div className="wl-wire-picks">
+                <div className="wl-mode-row" data-testid="wire-colors">
+                  {COLORS.map((color) => (
+                    <button
+                      key={color.id}
+                      type="button"
+                      className={`wl-chip color-${color.id}${play.selectedColor === color.id ? ' is-on' : ''}`}
+                      data-testid={`color-${color.id}`}
+                      onClick={() => setPlay((current) => setColor(current, color.id))}
+                    >
+                      {color.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="wl-mode-row" data-testid="wire-gauges">
+                  {scenario.gauges.map((gauge) => (
+                    <button
+                      key={gauge}
+                      type="button"
+                      className={`wl-chip${play.selectedGauge === gauge ? ' is-on' : ''}`}
+                      data-testid={`gauge-${gauge}`}
+                      onClick={() =>
+                        setPlay((current) => {
+                          const next = setGauge(current, gauge)
+                          if (scenario.kind !== 'gaugeMatch' || !current.selectedLoadId) return next
+                          const assigned = next.assignments[current.selectedLoadId] ?? {}
+                          return {
+                            ...next,
+                            assignments: { ...next.assignments, [current.selectedLoadId]: { ...assigned, gauge } },
+                            history: [...next.history, `assign:${current.selectedLoadId}`],
+                          }
+                        })
+                      }
+                    >
+                      {gauge.replace(' AWG Cu', '').replace(' AWG Al', ' Al')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {play.tool === 'breaker' && (
+              <div className="wl-mode-row" data-testid="breaker-picks">
+                {breakers.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`wl-chip${play.selectedBreaker === item.label ? ' is-on' : ''}`}
+                    data-testid={`tray-${item.id}`}
+                    onClick={() => setPlay((current) => setBreaker(current, item.label))}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
         <div className="wl-tools">
           <button className="secondary" type="button" data-testid="wirelab-undo" onClick={() => setPlay((current) => undoPlay(current))}>
             Undo
           </button>
-          <button
-            className="secondary"
-            type="button"
-            data-testid="wirelab-clear"
-            onClick={() => setPlay((current) => clearStep(scenario, current, stage))}
-          >
-            Clear Step
+          <button className="secondary" type="button" data-testid="wirelab-clear" onClick={() => setPlay((current) => clearPlay(current))}>
+            Clear
           </button>
         </div>
         {report ? (
-          <button className="primary" type="button" data-testid="wirelab-next" onClick={advance}>
-            <span className="primary-title">{index === session.scenarios.length - 1 ? 'See score card' : 'Next scenario'}</span>
-          </button>
+          <div className="wl-tools">
+            <button className="secondary" type="button" data-testid="edit-wiring" onClick={() => { setPlay((current) => exitSimulate(current)); setReport(null) }}>
+              Edit wiring
+            </button>
+            <button className="primary" type="button" data-testid="wirelab-next" onClick={advance}>
+              <span className="primary-title">{index === session.scenarios.length - 1 ? 'See score card' : 'Next scenario'}</span>
+            </button>
+          </div>
         ) : (
-          <button className="primary" type="button" data-testid="check-wiring" onClick={check}>
-            <span className="primary-title">Check Wiring</span>
+          <button className="primary wl-simulate" type="button" data-testid="simulate" onClick={simulate}>
+            <span className="primary-title">SIMULATE</span>
           </button>
         )}
       </div>
