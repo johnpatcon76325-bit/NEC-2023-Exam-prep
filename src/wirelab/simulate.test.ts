@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateSession } from './generate.ts'
-import { emptyPlay, solveScenario } from './grade.ts'
+import { emptyPlay, gradeScenario, solveScenario } from './grade.ts'
 import { simulateCircuit, threeWayOperates, threeWayTruthTable } from './simulate.ts'
 
 function scenarioOf(kind: string, seed = 11) {
@@ -20,6 +20,15 @@ describe('Wire Lab circuit-graph simulator', () => {
     expect(threeWayOperates(play)).toBe(true)
     const flipped = threeWayTruthTable({ ...play, switchOn: { sw1: true, sw2: false } })
     expect(flipped.find((row) => row.sw1 && !row.sw2)?.lightOn).not.toBe(rows.find((row) => !row.sw1 && !row.sw2)?.lightOn)
+  })
+
+  it('fails when a switch box is missing the 404.2(C) neutral', () => {
+    const scenario = scenarioOf('threeWay')
+    const play = solveScenario(scenario)
+    play.wires = play.wires.filter((wire) => wire.a !== 'sw1-neu' && wire.b !== 'sw1-neu')
+    const report = gradeScenario(scenario, play)
+    expect(report.passed).toBe(false)
+    expect(report.checks.find((check) => check.id === 'neutrals')?.ok).toBe(false)
   })
 
   it('fails the 3-way truth table when travelers are missing', () => {
@@ -43,6 +52,12 @@ describe('Wire Lab circuit-graph simulator', () => {
 
     const bonded = simulateCircuit(scenario, { ...play, bonds: { ...play.bonds, 'panel-mbj': 'mbj' } })
     expect(bonded.downstreamBond).toBe(true)
+
+    const openMbj = solveScenario(scenario)
+    for (const key of Object.keys(openMbj.bonds)) delete openMbj.bonds[key]
+    const report = gradeScenario(scenario, openMbj)
+    expect(report.passed).toBe(false)
+    expect(report.checks.find((check) => check.id === 'mbj-ats')?.ok).toBe(false)
   })
 
   it('validates wire gauge on the appliance lab', () => {
