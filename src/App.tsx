@@ -18,8 +18,13 @@ import type { AppState, GradeInput } from './domain/types.ts'
 import { Dashboard } from './ui/Dashboard.tsx'
 import { Quiz } from './ui/Quiz.tsx'
 import { Summary } from './ui/Summary.tsx'
+import { WireLab } from './ui/WireLab.tsx'
+import { emptyWireLabStats, loadWireLabStats, saveWireLabStats } from './wirelab/storage.ts'
+import type { WireLabStats } from './wirelab/types.ts'
 
 const VALID_IDS = new Set(QUESTION_BANK.map((question) => question.id))
+
+type AppTab = 'exam' | 'wirelab'
 
 function readInitialState(): AppState {
   try {
@@ -29,8 +34,19 @@ function readInitialState(): AppState {
   }
 }
 
+function readWireLabStats(): WireLabStats {
+  try {
+    return loadWireLabStats(window.localStorage)
+  } catch {
+    return emptyWireLabStats()
+  }
+}
+
 export default function App() {
   const [state, setState] = useState<AppState>(readInitialState)
+  const [wireStats, setWireStats] = useState<WireLabStats>(readWireLabStats)
+  const [tab, setTab] = useState<AppTab>('exam')
+  const [wireBusy, setWireBusy] = useState(false)
   const [resetOpen, setResetOpen] = useState(false)
   const today = todayKey()
 
@@ -41,6 +57,14 @@ export default function App() {
       // Private mode can block storage. The session still runs in memory.
     }
   }, [state])
+
+  useEffect(() => {
+    try {
+      saveWireLabStats(window.localStorage, wireStats)
+    } catch {
+      // Private mode can block storage. Wire Lab still runs in memory.
+    }
+  }, [wireStats])
 
   const piles = useMemo(
     () => ({ missedIds: state.missedIds, masteredIds: state.masteredIds }),
@@ -54,6 +78,7 @@ export default function App() {
       : state.screen === 'summary' && summary
         ? 'summary'
         : 'home'
+  const showTabs = (tab === 'exam' && screen === 'home') || (tab === 'wirelab' && !wireBusy)
 
   function begin() {
     const built = buildPracticeSet(QUESTION_BANK, piles)
@@ -80,8 +105,31 @@ export default function App() {
   const activeQuestion = active ? QUESTION_MAP.get(active.questionIds[active.index] ?? '') : undefined
 
   return (
-    <main className={screen === 'home' ? 'shell' : 'shell has-dock'}>
-      {screen === 'home' && (
+    <main className={(tab === 'exam' && screen === 'home') || (tab === 'wirelab' && !wireBusy) ? 'shell' : 'shell has-dock'}>
+      {showTabs && (
+        <nav className="tabs" aria-label="App sections">
+          <button
+            type="button"
+            className={tab === 'exam' ? 'tab is-active' : 'tab'}
+            data-testid="tab-exam"
+            onClick={() => setTab('exam')}
+          >
+            Exam Prep
+          </button>
+          <button
+            type="button"
+            className={tab === 'wirelab' ? 'tab is-active' : 'tab'}
+            data-testid="tab-wirelab"
+            onClick={() => setTab('wirelab')}
+          >
+            Wire Lab
+          </button>
+        </nav>
+      )}
+
+      {tab === 'wirelab' && <WireLab stats={wireStats} onStats={setWireStats} onBusy={setWireBusy} />}
+
+      {tab === 'exam' && screen === 'home' && (
         <Dashboard
           state={state}
           today={today}
@@ -89,10 +137,11 @@ export default function App() {
           onStart={begin}
           onResume={() => setState((current) => resumeSession(current))}
           onReset={() => setResetOpen(true)}
+          onOpenWireLab={() => setTab('wirelab')}
         />
       )}
 
-      {screen === 'quiz' && active && activeQuestion && (
+      {tab === 'exam' && screen === 'quiz' && active && activeQuestion && (
         <Quiz
           question={activeQuestion}
           index={active.index}
@@ -111,7 +160,7 @@ export default function App() {
         />
       )}
 
-      {screen === 'summary' && summary && (
+      {tab === 'exam' && screen === 'summary' && summary && (
         <Summary
           entry={summary}
           queuedMisses={queuedMisses}
@@ -130,7 +179,7 @@ export default function App() {
             onClick={(event) => event.stopPropagation()}
           >
             <h2 id="reset-title">Reset all progress?</h2>
-            <p>This erases the missed pile, mastered set, streak, and history stored on this device.</p>
+            <p>This erases the missed pile, mastered set, streak, history, and Wire Lab stats stored on this device.</p>
             <div className="dialog-actions">
               <button className="secondary" type="button" onClick={() => setResetOpen(false)}>
                 <span className="primary-title">Cancel</span>
@@ -140,6 +189,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setState(emptyState())
+                  setWireStats(emptyWireLabStats())
                   setResetOpen(false)
                 }}
               >
