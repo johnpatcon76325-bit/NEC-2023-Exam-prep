@@ -105,7 +105,7 @@ export default function App() {
   const activeQuestion = active ? QUESTION_MAP.get(active.questionIds[active.index] ?? '') : undefined
 
   return (
-    <main className={(tab === 'exam' && screen === 'home') || (tab === 'wirelab' && !wireBusy) ? 'shell' : 'shell has-dock'}>
+    <main className={`${(tab === 'exam' && screen === 'home') || (tab === 'wirelab' && !wireBusy) ? 'shell' : 'shell has-dock'}${tab === 'wirelab' && wireBusy ? ' shell-lab' : ''}`}>
       {showTabs && (
         <nav className="tabs" aria-label="App sections">
           <button

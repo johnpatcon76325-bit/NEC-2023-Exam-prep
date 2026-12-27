@@ -1,319 +1,220 @@
-import { useMemo, useState } from 'react'
-import { freshSeed } from '../../wirelab/rng.ts'
-import {
-  clearWorkbench,
-  emptyWorkbenchPlay,
-  removeWire,
-  setColor,
-  setGauge,
-  setPlaceChoice,
-  setSource,
-  setTool,
-  tapBay,
-  tapEquipment,
-  tapLug,
-  tapSwitch,
-  toggleSchematic,
-  undoWorkbench,
-} from '../../wirelab/workbench/play.ts'
-import { routeWire, WIRE_EDGE, WIRE_STROKE } from '../../wirelab/workbench/route.ts'
-import { generateWorkbench, simulateWorkbench } from '../../wirelab/workbench/simulate.ts'
-import type { SimReport, WireColor, WorkbenchKind, WorkbenchPlay } from '../../wirelab/workbench/types.ts'
-import { MiniSchematic } from './MiniSchematic.tsx'
-import { LugLayer, PvcLayer, WorkbenchArt } from './WorkbenchArt.tsx'
+import { useMemo, type PointerEvent } from 'react'
+import { layoutScenario } from '../../wirelab/layout.ts'
+import { gaugeStroke, hitWire, pathD, pvcEndpoints, routePvc, routeWire, terminalPoint, wireColor } from '../../wirelab/route.ts'
+import type { CircuitSnapshot } from '../../wirelab/simulate.ts'
+import type { Orientation, PlacementState, Point, Scenario } from '../../wirelab/types.ts'
+import { DeviceArt, ScrewMark } from './art.tsx'
 
 interface WorkbenchProps {
-  kind: WorkbenchKind
-  onExit: () => void
+  scenario: Scenario
+  play: PlacementState
+  orientation: Orientation
+  snapshot: CircuitSnapshot | null
+  schematicOpen: boolean
+  onZone: (zoneId: string) => void
+  onDevice: (deviceId: string) => void
+  onTerminal: (terminalId: string) => void
+  onPaddle: (switchId: string) => void
+  onBreaker: (loadId: string) => void
+  onWire: (wireId: string) => void
 }
 
-const COLORS: Array<{ id: WireColor; label: string }> = [
-  { id: 'black', label: 'Black L1' },
-  { id: 'red', label: 'Red L2/T' },
-  { id: 'white', label: 'White N' },
-  { id: 'green', label: 'Green G' },
-]
+export function Workbench({
+  scenario,
+  play,
+  orientation,
+  snapshot,
+  schematicOpen,
+  onZone,
+  onDevice,
+  onTerminal,
+  onPaddle,
+  onBreaker,
+  onWire,
+}: WorkbenchProps) {
+  const laid = useMemo(() => layoutScenario(scenario, play, orientation), [scenario, play, orientation])
+  const obstacles = laid.devices.filter((device) => device.kind !== 'source' && device.kind !== 'mast' && device.kind !== 'lateral')
 
-export function Workbench({ kind, onExit }: WorkbenchProps) {
-  const [seed, setSeed] = useState(() => freshSeed())
-  const scenario = useMemo(() => generateWorkbench(kind, seed), [kind, seed])
-  const [play, setPlay] = useState<WorkbenchPlay>(() => emptyWorkbenchPlay(kind))
-  const [simulating, setSimulating] = useState(false)
-  const report: SimReport | null = simulating ? simulateWorkbench(scenario, play) : null
-  const lugMap = useMemo(() => new Map(scenario.lugs.map((lug) => [lug.id, lug])), [scenario.lugs])
-
-  function reshuffle() {
-    setSeed(freshSeed())
-    setPlay(emptyWorkbenchPlay(kind))
-    setSimulating(false)
+  function canvasPoint(event: PointerEvent<SVGSVGElement>): Point {
+    const svg = event.currentTarget
+    const rect = svg.getBoundingClientRect()
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * laid.width,
+      y: ((event.clientY - rect.top) / rect.height) * laid.height,
+    }
   }
 
   return (
-    <div
-      className="wb-frame"
-      data-testid="workbench"
-      data-kind={kind}
-      data-feed={scenario.kind === 'threeWay' ? scenario.feed : ''}
-      data-meter-side={scenario.kind === 'ats200' ? scenario.meterSide : ''}
-      data-panel-side={scenario.kind === 'ats200' ? scenario.panelSide : ''}
-    >
-      <div className="wb-scroll">
-        <header className="wb-top">
-          <div className="row-between">
-            <p className="brand-kicker">Wire Lab workbench</p>
-            <button className="ghost" type="button" onClick={onExit}>
-              Exit
-            </button>
-          </div>
-          <h2 className="wl-title">{scenario.title}</h2>
-          <p className="wb-prompt">{scenario.prompt}</p>
-        </header>
+    <div className={`wl-bench${orientation === 'landscape' ? ' is-landscape' : ''}`} data-testid="wirelab-scene">
+      <svg
+        className="wl-canvas"
+        viewBox={`0 0 ${laid.width} ${laid.height}`}
+        role="img"
+        aria-label="Electrical workbench"
+        onPointerDown={(event) => {
+          if (play.simulating) return
+          const point = canvasPoint(event)
+          const hit = play.wires.find((wire, index) => {
+            const a = terminalPoint(laid.terminals, wire.a)
+            const b = terminalPoint(laid.terminals, wire.b)
+            if (!a || !b) return false
+            return hitWire(point, routeWire(a, b, index, obstacles), 10)
+          })
+          if (hit) onWire(hit.id)
+        }}
+      >
+        <defs>
+          <pattern id="wl-dots" width="18" height="18" patternUnits="userSpaceOnUse">
+            <circle cx="1.4" cy="1.4" r="1.15" fill="#c5ced6" />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width={laid.width} height={laid.height} fill="#f4f6f8" />
+        <rect x="0" y="0" width={laid.width} height={laid.height} fill="url(#wl-dots)" />
 
-        <div className="wb-stage" style={{ aspectRatio: `${scenario.canvas.w} / ${scenario.canvas.h}` }}>
-          <WorkbenchArt
-            scenario={scenario}
-            play={play}
-            lightOn={Boolean(report?.lightOn)}
-            outletLive={Boolean(report?.outletLive)}
-            panelLive={Boolean(report?.panelLive)}
-            simulating={simulating}
-            onPaddle={(which) => setPlay((current) => tapSwitch(current, which))}
-            onBay={() => setPlay((current) => tapBay(current))}
-            onEquip={(id) => setPlay((current) => tapEquipment(current, id))}
-          />
-          <svg className="wb-overlay" viewBox={`0 0 ${scenario.canvas.w} ${scenario.canvas.h}`}>
-            <PvcLayer scenario={scenario} play={play} />
-            {play.wires.map((wire, index) => {
-              const a = lugMap.get(wire.a)
-              const b = lugMap.get(wire.b)
-              if (!a || !b) return null
-              const d = routeWire(a, b, index)
-              const live = Boolean(report?.energizedLugs.includes(wire.a) || report?.energizedLugs.includes(wire.b))
-              return (
-                <g key={wire.id}>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="transparent"
-                    strokeWidth="18"
-                    className="wb-hit"
-                    data-testid={`wire-${wire.id}`}
-                    onClick={() => setPlay((current) => removeWire(current, wire.id))}
-                  />
-                  <path d={d} fill="none" stroke={wire.color === 'white' ? '#6b6458' : WIRE_EDGE[wire.color]} strokeWidth={live ? 8.5 : 7.5} strokeLinecap="round" />
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={WIRE_STROKE[wire.color]}
-                    strokeWidth={live ? 5.5 : 4.5}
-                    strokeLinecap="round"
-                    className={live ? 'wb-wire-live' : undefined}
-                  />
-                  <circle cx={a.x} cy={a.y} r="5" fill="#d08a2a" stroke="#1c1914" strokeWidth="1.2" pointerEvents="none" />
-                  <circle cx={b.x} cy={b.y} r="5" fill="#d08a2a" stroke="#1c1914" strokeWidth="1.2" pointerEvents="none" />
-                </g>
-              )
-            })}
-            {play.pendingLugId && lugMap.get(play.pendingLugId) && (
-              <circle
-                cx={lugMap.get(play.pendingLugId)!.x}
-                cy={lugMap.get(play.pendingLugId)!.y}
-                r="16"
-                fill="none"
-                stroke="#f0a202"
+        {laid.zones.map((zone) => {
+          const filled = Boolean(play.placements[zone.id])
+          if (filled) return null
+          return (
+            <g key={zone.id} data-testid={`zone-${zone.id}`} onPointerDown={(event) => { event.stopPropagation(); onZone(zone.id) }}>
+              <rect x={zone.x} y={zone.y} width={zone.w} height={zone.h} rx="12" fill="rgba(240,162,2,0.08)" stroke="#c98404" strokeDasharray="7 6" strokeWidth="2.5" />
+              <text x={zone.x + zone.w / 2} y={zone.y + zone.h / 2} textAnchor="middle" fontSize="12" fontWeight="800" fill="#8a5a00">
+                {zone.label}
+              </text>
+            </g>
+          )
+        })}
+
+        {play.pvcRuns.map((run) => {
+          const ends = pvcEndpoints(laid.ports, run)
+          if (!ends) return null
+          const path = routePvc(ends.from, ends.to)
+          return (
+            <g key={run.id} data-testid={`pvc-${run.id}`}>
+              <path d={pathD(path)} fill="none" stroke="#7d868f" strokeWidth="16" strokeLinecap="round" strokeLinejoin="round" />
+              <path d={pathD(path)} fill="none" stroke="#c5ced6" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
+              <path d={pathD(path)} fill="none" stroke="#eef2f5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
+          )
+        })}
+
+        {laid.devices.map((device) => {
+          const live =
+            device.kind === 'light'
+              ? Boolean(snapshot?.lightOn)
+              : device.kind === 'outlet'
+                ? Boolean(snapshot?.outletLive)
+                : device.kind === 'appliance'
+                  ? Boolean(snapshot?.appliancesLive[device.id.replace('app-', '')] ?? snapshot?.appliancesLive[scenario.loads.find((load) => load.deviceId === device.id)?.id ?? ''])
+                  : Boolean(snapshot?.panelLive)
+          return (
+            <g
+              key={device.id}
+              data-testid={`device-${device.id}`}
+              onPointerDown={(event) => {
+                event.stopPropagation()
+                if (play.simulating && device.kind === 'switch') {
+                  onPaddle(device.id)
+                  return
+                }
+                if (!play.simulating && play.tool === 'pvc') onDevice(device.id)
+                if (!play.simulating && play.tool === 'breaker' && device.kind === 'panel200') {
+                  const load = scenario.loads.find((entry) => !play.assignments[entry.id]?.breaker) ?? scenario.loads[0]
+                  if (load) onBreaker(load.id)
+                }
+              }}
+            >
+              <DeviceArt device={device} play={play} live={play.simulating ? live : false} />
+              {device.kind === 'switch' && (
+                <rect
+                  x={device.x + device.w / 2 - 22}
+                  y={device.y + 32}
+                  width="44"
+                  height="88"
+                  fill="transparent"
+                  data-testid={`paddle-${device.id}`}
+                  onPointerDown={(event) => {
+                    event.stopPropagation()
+                    if (play.simulating) onPaddle(device.id)
+                  }}
+                />
+              )}
+            </g>
+          )
+        })}
+
+        {play.wires.map((wire, index) => {
+          const a = terminalPoint(laid.terminals, wire.a)
+          const b = terminalPoint(laid.terminals, wire.b)
+          if (!a || !b) return null
+          const path = routeWire(a, b, index, obstacles)
+          const colors = wireColor(wire.color)
+          const width = gaugeStroke(wire.gauge)
+          const energized = Boolean(play.simulating && snapshot?.energized.includes(wire.a))
+          return (
+            <g key={wire.id} data-testid={`wire-${wire.id}`}>
+              <path d={pathD(path)} fill="none" stroke={colors.outline} strokeWidth={width + 2.4} strokeLinecap="round" strokeLinejoin="round" />
+              <path d={pathD(path)} fill="none" stroke={colors.stroke} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
+              <path d={pathD(path)} fill="none" stroke={colors.highlight} strokeWidth={Math.max(1.2, width * 0.28)} strokeLinecap="round" strokeLinejoin="round" opacity={energized ? 1 : 0.85} />
+              <circle cx={a.x} cy={a.y} r={width * 0.55} fill={colors.stroke} stroke={colors.outline} strokeWidth="1" />
+              <circle cx={b.x} cy={b.y} r={width * 0.55} fill={colors.stroke} stroke={colors.outline} strokeWidth="1" />
+            </g>
+          )
+        })}
+
+        {laid.terminals.map((terminal) => {
+          const selected = play.pendingTerminalId === terminal.id
+          return (
+            <g
+              key={terminal.id}
+              data-testid={`term-${terminal.id}`}
+              onPointerDown={(event) => {
+                event.stopPropagation()
+                if (play.simulating) return
+                if (play.tool === 'pvc') {
+                  onDevice(terminal.deviceId)
+                  return
+                }
+                if (play.tool === 'place') return
+                if (play.tool === 'bond' && (terminal.screw === 'bond' || terminal.role === 'MBJ')) {
+                  onTerminal(terminal.id)
+                  return
+                }
+                if (play.tool === 'breaker' && terminal.id.startsWith('brk-')) {
+                  onBreaker(terminal.id.slice(4))
+                  return
+                }
+                onTerminal(terminal.id)
+              }}
+            >
+              <circle cx={terminal.x} cy={terminal.y} r="22" fill="transparent" />
+              <ScrewMark x={terminal.x} y={terminal.y} screw={terminal.screw} selected={selected} />
+            </g>
+          )
+        })}
+
+      </svg>
+
+      {schematicOpen && (
+        <aside className="wl-schematic" data-testid="mini-schematic">
+          <svg viewBox="0 0 160 110" aria-hidden="true">
+            <rect x="0" y="0" width="160" height="110" rx="8" fill="#fff" stroke="#243040" />
+            {play.wires.slice(0, 12).map((wire, index) => (
+              <line
+                key={wire.id}
+                x1={16 + (index % 4) * 34}
+                y1={20 + Math.floor(index / 4) * 28}
+                x2={40 + (index % 4) * 34}
+                y2={36 + Math.floor(index / 4) * 28}
+                stroke={wireColor(wire.color).stroke}
                 strokeWidth="3"
-                pointerEvents="none"
               />
-            )}
-            {scenario.kind === 'threeWay' &&
-              scenario.boxes
-                .filter((box) => box.kind === 'switch')
-                .map((box) => (
-                  <rect
-                    key={`paddle-${box.id}`}
-                    className="wb-hit"
-                    data-testid={`paddle-${box.id}`}
-                    x={box.x + box.w / 2 - 22}
-                    y={box.y + 24}
-                    width="44"
-                    height="44"
-                    fill="transparent"
-                    onClick={() => setPlay((current) => tapSwitch(current, box.id === 'sw2' ? 'sw2' : 'sw1'))}
-                  />
-                ))}
-            <LugLayer
-              lugs={scenario.lugs}
-              pendingLugId={play.pendingLugId}
-              atsPlaced={play.atsPlaced}
-              kind={kind}
-              onLug={(id) => setPlay((current) => tapLug(current, id))}
-            />
+            ))}
+            <text x="8" y="104" fontSize="9" fontWeight="700" fill="#243040">
+              {play.wires.length} wires · {play.pvcRuns.length} PVC
+            </text>
           </svg>
-          {play.showSchematic && <MiniSchematic scenario={scenario} />}
-        </div>
-        {report && (
-          <div className={report.passed ? 'wb-score is-pass' : 'wb-score is-fail'} data-testid="workbench-score">
-            {report.passed ? 'PASSED!' : 'FIX'} SCORE {report.score}/{report.total}
-          </div>
-        )}
-
-        {kind === 'ats200' && simulating && (
-          <div className="wb-source">
-            <button
-              type="button"
-              className={play.source === 'utility' ? 'wb-chip is-on' : 'wb-chip'}
-              data-testid="source-utility"
-              onClick={() => setPlay((current) => setSource(current, 'utility'))}
-            >
-              Utility ON
-            </button>
-            <button
-              type="button"
-              className={play.source === 'generator' ? 'wb-chip is-on' : 'wb-chip'}
-              data-testid="source-generator"
-              onClick={() => setPlay((current) => setSource(current, 'generator'))}
-            >
-              Generator Outage
-            </button>
-          </div>
-        )}
-
-        {report && (
-          <section className={report.passed ? 'feedback good' : 'feedback bad'} data-testid="workbench-feedback">
-            <p className="feedback-title">{report.passed ? 'PASSED! Circuit graph is live.' : 'Fix the wiring'}</p>
-            {report.shorted && <p className="why">Short circuit: hot landed on neutral or ground.</p>}
-            <ul className="miss-list">
-              {report.checks.map((check) => (
-                <li key={check.id}>
-                  <span className="section-no">
-                    {check.ok ? 'Pass' : 'Fix'} · {check.citation}
-                  </span>
-                  <p>{check.title}</p>
-                  <p className="muted tiny">{check.detail}</p>
-                  {!check.ok && <p className="why">{check.explanation}</p>}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
-
-      <div className="wb-dock">
-        <div className="wb-tools">
-          {kind === 'ats200' && (
-            <>
-              <button
-                type="button"
-                className={play.tool === 'place' ? 'wb-chip is-on' : 'wb-chip'}
-                data-testid="tool-place"
-                onClick={() => setPlay((current) => setTool(current, 'place'))}
-              >
-                Place Equipment
-              </button>
-              <button
-                type="button"
-                className={play.tool === 'pvc' ? 'wb-chip is-on' : 'wb-chip'}
-                data-testid="tool-pvc"
-                onClick={() => setPlay((current) => setTool(current, 'pvc'))}
-              >
-                PVC
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className={play.tool === 'wire' ? 'wb-chip is-on' : 'wb-chip'}
-            data-testid="tool-wire"
-            onClick={() => setPlay((current) => setTool(current, 'wire'))}
-          >
-            Wire
-          </button>
-          <button
-            type="button"
-            className={play.showSchematic ? 'wb-chip is-on' : 'wb-chip'}
-            data-testid="toggle-schematic"
-            onClick={() => setPlay((current) => toggleSchematic(current))}
-          >
-            Schematic
-          </button>
-        </div>
-
-        {kind === 'ats200' && play.tool === 'place' && (
-          <div className="wb-tools">
-            <button
-              type="button"
-              className={play.placeChoice === 'se-200' ? 'wb-chip is-on' : 'wb-chip'}
-              data-testid="place-se-200"
-              onClick={() => setPlay((current) => setPlaceChoice(current, 'se-200'))}
-            >
-              200A SE ATS
-            </button>
-            <button
-              type="button"
-              className={play.placeChoice === 'non-se' ? 'wb-chip is-on' : 'wb-chip'}
-              data-testid="place-non-se"
-              onClick={() => setPlay((current) => setPlaceChoice(current, 'non-se'))}
-            >
-              Not SE-rated
-            </button>
-          </div>
-        )}
-
-        <div className="wb-tools">
-          {COLORS.map((color) => (
-            <button
-              key={color.id}
-              type="button"
-              className={`wb-color${play.color === color.id ? ' is-on' : ''}`}
-              data-testid={`color-${color.id}`}
-              onClick={() => setPlay((current) => setColor(current, color.id))}
-            >
-              <span className={`wb-swatch swatch-${color.id}`} />
-              {color.label}
-            </button>
-          ))}
-        </div>
-        <div className="wb-tools">
-          {scenario.gauges.map((gauge) => (
-            <button
-              key={gauge}
-              type="button"
-              className={play.gauge === gauge ? 'wb-chip is-on' : 'wb-chip'}
-              data-testid={`gauge-${gauge.replace(/\s+/g, '-')}`}
-              onClick={() => setPlay((current) => setGauge(current, gauge))}
-            >
-              {gauge}
-            </button>
-          ))}
-        </div>
-        <div className="wb-tools">
-          <button className="secondary" type="button" data-testid="workbench-undo" onClick={() => setPlay((current) => undoWorkbench(current))}>
-            Undo
-          </button>
-          <button
-            className="secondary"
-            type="button"
-            data-testid="workbench-clear"
-            onClick={() => {
-              setPlay((current) => clearWorkbench(current, kind))
-              setSimulating(false)
-            }}
-          >
-            Clear
-          </button>
-          <button className="secondary" type="button" data-testid="workbench-reshuffle" onClick={reshuffle}>
-            New layout
-          </button>
-        </div>
-        <button
-          className="wb-simulate"
-          type="button"
-          data-testid="workbench-simulate"
-          onClick={() => setSimulating(true)}
-        >
-          SIMULATE
-        </button>
-      </div>
+        </aside>
+      )}
     </div>
   )
 }

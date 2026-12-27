@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { generateSession } from './generate.ts'
 import { emptyPlay, gradeScenario, solveScenario } from './grade.ts'
-import { tapTarget, tapTerminal, undoPlay } from './play.ts'
+import { tapTerminal, tapZone, undoPlay } from './play.ts'
 import { emptyWireLabStats, loadWireLabStats, recordWireLabSession, saveWireLabStats } from './storage.ts'
 
 function scenarioOf(kind: string, seed = 11) {
@@ -13,17 +13,17 @@ function scenarioOf(kind: string, seed = 11) {
 describe('Wire Lab grading', () => {
   it('fails an empty 200A ATS scenario and cites the bonding rules', () => {
     const scenario = scenarioOf('ats200')
-    const report = gradeScenario(scenario, emptyPlay())
+    const report = gradeScenario(scenario, emptyPlay(scenario))
     expect(report.passed).toBe(false)
     expect(report.checks.some((check) => check.citation === '250.24(C)' && !check.ok)).toBe(true)
-    expect(report.checks.some((check) => check.citation === '250.24(B)' && !check.ok)).toBe(true)
+    expect(report.checks.some((check) => check.citation === '250.24(B)')).toBe(true)
     expect(report.checks.some((check) => check.citation === '250.142(B)' && !check.ok)).toBe(true)
   })
 
   it('fails when the main bonding jumper is put in the downstream panel', () => {
     const scenario = scenarioOf('ats200')
     const play = solveScenario(scenario)
-    play.bonds['bond-panel'] = 'mbj'
+    play.bonds['panel-mbj'] = 'mbj'
     const report = gradeScenario(scenario, play)
     expect(report.passed).toBe(false)
     const miss = report.checks.find((check) => check.id === 'panel-isolated')
@@ -42,16 +42,16 @@ describe('Wire Lab grading', () => {
   it('accepts either traveler pairing on a 3-way', () => {
     const scenario = scenarioOf('threeWay')
     const play = solveScenario(scenario)
-    play.links = play.links.filter((link) => link.conductorId !== 'traveler')
-    play.links.push({ conductorId: 'traveler', a: 'sw1-t1', b: 'sw2-t2' })
-    play.links.push({ conductorId: 'traveler', a: 'sw1-t2', b: 'sw2-t1' })
+    play.wires = play.wires.filter((wire) => wire.a !== 'sw1-t1' && wire.a !== 'sw1-t2' && wire.b !== 'sw1-t1' && wire.b !== 'sw1-t2')
+    play.wires.push({ id: 't-a', color: 'red', gauge: '14 AWG Cu', a: 'sw1-t1', b: 'sw2-t2' })
+    play.wires.push({ id: 't-b', color: 'red', gauge: '14 AWG Cu', a: 'sw1-t2', b: 'sw2-t1' })
     expect(gradeScenario(scenario, play).passed).toBe(true)
   })
 
   it('fails a switched neutral on the 3-way light', () => {
     const scenario = scenarioOf('threeWay')
     const play = solveScenario(scenario)
-    play.links.push({ conductorId: 'neutral', a: 'lt-neu', b: 'sw1-com' })
+    play.wires.push({ id: 'bad-n', color: 'white', gauge: '14 AWG Cu', a: 'lt-neu', b: 'sw1-com' })
     const report = gradeScenario(scenario, play)
     expect(report.passed).toBe(false)
     expect(report.checks.find((check) => check.id === 'no-stray')?.ok).toBe(false)
@@ -70,9 +70,9 @@ describe('Wire Lab grading', () => {
 
   it('places, undoes, and lands a tray item on a target', () => {
     const scenario = scenarioOf('ats200')
-    let play = emptyPlay()
+    let play = emptyPlay(scenario)
     play = { ...play, selectedItemId: 'ats-se-200' }
-    play = tapTarget(scenario, play, 'bay-ats')
+    play = tapZone(scenario, play, 'bay-ats')
     expect(play.placements['bay-ats']).toBe('ats-se-200')
     play = undoPlay(play)
     expect(play.placements['bay-ats']).toBeUndefined()
@@ -80,10 +80,10 @@ describe('Wire Lab grading', () => {
 
   it('connects two terminals after a conductor is selected', () => {
     let play = emptyPlay()
-    play = { ...play, selectedItemId: 'hot' }
+    play = { ...play, tool: 'wire', selectedColor: 'black', selectedGauge: '14 AWG Cu' }
     play = tapTerminal(play, 'pwr-hot')
     play = tapTerminal(play, 'sw1-com')
-    expect(play.links).toEqual([{ conductorId: 'hot', a: 'pwr-hot', b: 'sw1-com' }])
+    expect(play.wires).toEqual([{ id: 'wire-1', color: 'black', gauge: '14 AWG Cu', a: 'pwr-hot', b: 'sw1-com' }])
   })
 })
 

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { generateSession } from './generate.ts'
 import { gradeScenario, solveScenario } from './grade.ts'
+import { layoutScenario } from './layout.ts'
 import { gecForElectrodes, table250_66Copper, table250_122Copper } from './nec.ts'
+import { emptyPlay } from './grade.ts'
 import type { ScenarioKind } from './types.ts'
 
 const KINDS: ScenarioKind[] = ['ats200', 'service400', 'threeWay', 'gaugeMatch', 'meterGround']
@@ -63,8 +65,10 @@ describe('Wire Lab scenario generator', () => {
   it('keeps ATS and decoy bays from overlapping', () => {
     for (let seed = 1; seed <= 40; seed += 1) {
       const scenario = generateSession(seed).scenarios.find((entry) => entry.kind === 'ats200')
-      const ats = scenario?.targets.find((target) => target.id === 'bay-ats')
-      const decoy = scenario?.targets.find((target) => target.id === 'bay-decoy')
+      if (!scenario) throw new Error('missing ATS scenario')
+      const laid = layoutScenario(scenario, emptyPlay(scenario), 'portrait')
+      const ats = laid.zones.find((zone) => zone.id === 'bay-ats')
+      const decoy = laid.zones.find((zone) => zone.id === 'bay-decoy')
       if (!ats || !decoy) throw new Error('missing ATS bays')
       const overlapX = ats.x < decoy.x + decoy.w && decoy.x < ats.x + ats.w
       const overlapY = ats.y < decoy.y + decoy.h && decoy.y < ats.y + ats.h
@@ -76,7 +80,7 @@ describe('Wire Lab scenario generator', () => {
     const session = generateSession(7)
     for (const scenario of session.scenarios) {
       const report = gradeScenario(scenario, solveScenario(scenario))
-      expect(report.passed, scenario.kind).toBe(true)
+      expect(report.passed, `${scenario.kind}: ${report.checks.filter((check) => !check.ok).map((check) => check.id).join(',')}`).toBe(true)
     }
   })
 })
