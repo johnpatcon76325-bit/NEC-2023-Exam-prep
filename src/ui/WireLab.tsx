@@ -7,6 +7,8 @@ import { freshSeed } from '../wirelab/rng.ts'
 import { recordWireLabSession } from '../wirelab/storage.ts'
 import type { GradeReport, PlacementState, WireLabMiss, WireLabSession, WireLabStats } from '../wirelab/types.ts'
 import { Scene } from './wirelab/Scene.tsx'
+import { Workbench } from './wirelab/Workbench.tsx'
+import type { WorkbenchKind } from '../wirelab/workbench/types.ts'
 
 interface WireLabProps {
   stats: WireLabStats
@@ -21,6 +23,7 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
   const [report, setReport] = useState<GradeReport | null>(null)
   const [results, setResults] = useState<Array<{ passed: boolean; misses: WireLabMiss[] }>>([])
   const [done, setDone] = useState(false)
+  const [workbench, setWorkbench] = useState<WorkbenchKind | null>(null)
   const feedbackRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
@@ -101,15 +104,27 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
     setReport(null)
   }
 
+  if (workbench) {
+    return (
+      <Workbench
+        kind={workbench}
+        onExit={() => {
+          setWorkbench(null)
+          onBusy(false)
+        }}
+      />
+    )
+  }
+
   if (!session) {
     return (
       <div data-testid="wirelab-home">
         <header className="topbar">
           <div>
-            <p className="brand-kicker">Thumb-tap lab</p>
+            <p className="brand-kicker">Interactive workbench</p>
             <h1>Wire Lab</h1>
             <p className="lede">
-              Five randomized cartoon wiring jobs. Tap a piece, then tap the bay, lug, or terminal. Layouts change every session.
+              Draw real lug-to-lug wires on a dotted-grid wall, then hit SIMULATE. Layouts reshuffle every run.
             </p>
           </div>
         </header>
@@ -128,12 +143,46 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
             <p className="stat-hint">{stats.scenariosAttempted} attempted</p>
           </article>
         </section>
-        <div className="dock">
-          <button className="primary" type="button" data-testid="start-wirelab" onClick={start}>
-            <span className="primary-title">Start Random 5</span>
-            <span className="primary-sub">ATS, 400A, 3-way, gauges, grounding</span>
+        <section className="wb-home-grid" aria-label="Workbench scenarios">
+          <button
+            className="wb-home-card"
+            type="button"
+            data-testid="start-workbench-threeway"
+            onClick={() => {
+              setWorkbench('threeWay')
+              onBusy(true)
+            }}
+          >
+            <span className="brand-kicker">Workbench</span>
+            <strong>3-Way Switch + Light + Outlet</strong>
+            <em>Tap lugs, draw travelers, flip both paddles, watch the bulb.</em>
           </button>
-        </div>
+          <button
+            className="wb-home-card"
+            type="button"
+            data-testid="start-workbench-ats"
+            onClick={() => {
+              setWorkbench('ats200')
+              onBusy(true)
+            }}
+          >
+            <span className="brand-kicker">Workbench</span>
+            <strong>200A Service + SE-Rated ATS</strong>
+            <em>Place the ATS, snap PVC, land lugs, transfer utility to generator.</em>
+          </button>
+        </section>
+        <section className="card">
+          <div className="card-head">
+            <h2>Classic lab</h2>
+            <span className="pill">Coming-next upgrades</span>
+          </div>
+          <p className="stat-hint">
+            Original tap-to-place jobs stay playable: 400A Class 320, gauge match, meter grounding, plus the classic ATS and 3-way.
+          </p>
+          <button className="secondary wl-open" type="button" data-testid="start-wirelab" onClick={start}>
+            <span className="primary-title">Start Classic Random 5</span>
+          </button>
+        </section>
       </div>
     )
   }
