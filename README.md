@@ -2,7 +2,7 @@
 
 Mobile-first practice for the 2023 National Electrical Code (NFPA 70-2023). The bank holds **177 verified 2023 NEC questions**. Each set is **14 code questions and 1 math question**. A wrong answer goes into the Missed Pile and keeps coming back until you answer it correctly. Every miss shows the **2023 NEC code book citation** (chapter, article, and section or table), a lookup tip, and a plain-English explanation.
 
-**Wire Lab** is a second tab: five randomized cartoon wiring jobs per session. Tap a piece, then tap a bay, lug, or terminal. Each session reshuffles meter location, ATS layout, 3-way box order, appliance lineups, and grounding electrodes. Check Wiring grades the work against 2023 NEC articles and stores Wire Lab stats on this device.
+**Wire Lab** is a second tab. Two ElectroSim-style workbench jobs sit up front: **3-Way Switch + Light + Constant-Hot Outlet**, and **200A Service + SE-Rated ATS**. Tap visible lugs to draw real routed wires, snap PVC, then hit **SIMULATE** to watch the bulb, outlet tester, or ATS transfer. The classic random-5 lab (400A, gauges, grounding, and the original ATS/3-way jobs) stays available and is marked for later workbench upgrades.
 
 Live app: https://johnpatcon76325-bit.github.io/NEC-2023-Exam-prep/
 
