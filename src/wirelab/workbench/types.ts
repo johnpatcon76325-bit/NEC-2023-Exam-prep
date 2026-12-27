@@ -14,10 +14,13 @@ export type ScrewKind = 'black' | 'brass' | 'silver' | 'green' | 'lug'
 
 export type LugRole = 'hot' | 'neutral' | 'ground' | 'traveler' | 'common' | 'mbj' | 'bond'
 
+export type LugSide = 'left' | 'right' | 'top' | 'bottom' | 'center'
+
+export type LugVisual = 'screw' | 'wirenut' | 'lug'
+
 export type BoxKind =
   | 'switch'
   | 'light'
-  | 'outlet'
   | 'feed'
   | 'meter'
   | 'ats'
@@ -29,10 +32,13 @@ export type BoxKind =
 export interface Lug {
   id: string
   label: string
+  shortLabel?: string
   x: number
   y: number
   screw: ScrewKind
   role: LugRole
+  side?: LugSide
+  visual?: LugVisual
 }
 
 export interface EquipmentBox {
@@ -68,7 +74,7 @@ export interface ThreeWayScenario {
   title: string
   prompt: string
   feed: 'sw1' | 'sw2' | 'light'
-  order: Array<'sw1' | 'sw2' | 'light' | 'outlet'>
+  order: Array<'sw1' | 'sw2' | 'light'>
   boxes: EquipmentBox[]
   lugs: Lug[]
   gauges: string[]
@@ -125,7 +131,6 @@ export interface LampState {
   sw1: SwitchPos
   sw2: SwitchPos
   lightOn: boolean
-  outletLive: boolean
 }
 
 export interface SimReport {
@@ -134,10 +139,12 @@ export interface SimReport {
   total: number
   shorted: boolean
   lightOn: boolean
-  outletLive: boolean
   panelLive: boolean
   transfer: PowerSource | 'none' | 'parallel'
   checks: SimCheck[]
   lamps: LampState[]
   energizedLugs: string[]
+  hotLugs: string[]
+  returnLugs: string[]
+  faultLugs: string[]
 }

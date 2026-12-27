@@ -154,8 +154,8 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
             }}
           >
             <span className="brand-kicker">Workbench</span>
-            <strong>3-Way Switch + Light + Outlet</strong>
-            <em>Tap lugs, draw travelers, flip both paddles, watch the bulb.</em>
+            <strong>3-Way Switch + Light</strong>
+            <em>Side-screw switches, box neutral wire nuts, live flow &amp; visual correction.</em>
           </button>
           <button
             className="wb-home-card"
@@ -168,7 +168,7 @@ export function WireLab({ stats, onStats, onBusy }: WireLabProps) {
           >
             <span className="brand-kicker">Workbench</span>
             <strong>200A Service + SE-Rated ATS</strong>
-            <em>Place the ATS, snap PVC, land lugs, transfer utility to generator.</em>
+            <em>Guided ATS mount, PVC, lug wiring, live transfer flow &amp; visual correction.</em>
           </button>
         </section>
         <section className="card">
