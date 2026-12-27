@@ -1,7 +1,7 @@
 {
   "name": "NEC 2023 Daily Electrical Exam Prep",
   "short_name": "NEC 2023",
-  "description": "Offline 15-question 2023 NEC practice with a missed-question pile.",
+  "description": "Offline 15-question 2023 NEC practice with a missed-question pile and Wire Lab.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0c1218",
