@@ -5,28 +5,32 @@ import type {
   DrawnWire,
   EquipmentBox,
   Lug,
+  LugSide,
+  LugVisual,
   PowerSource,
   SimCheck,
   SimReport,
   WorkbenchPlay,
 } from './types.ts'
 
+const GROUND_ONLY_LUGS = new Set(['ats-g-bar', 'ats-mbj', 'panel-g-bar', 'panel-mbj', 'gen-g', 'rod-clamp'])
+
 export function generateAtsWorkbench(seed: number): AtsScenario {
   const rng = createRng(seed)
   const meterSide = chance(rng) ? 'left' : 'right'
   const panelSide = chance(rng) ? 'left' : 'right'
   const material = chance(rng) ? '2/0 AWG Cu' : '4/0 AWG Al'
-  const meterX = meterSide === 'left' ? 10 : 210
-  const panelX = panelSide === 'left' ? 10 : 210
-  const genX = meterSide === 'left' ? 210 : 10
-  const atsBay = { x: 16, y: 150, w: 358, h: 176 }
+  const meterX = meterSide === 'left' ? 10 : 208
+  const panelX = panelSide === 'left' ? 10 : 206
+  const genX = meterSide === 'left' ? 208 : 10
+  const atsBay = { x: 14, y: 152, w: 362, h: 184 }
 
   const boxes: EquipmentBox[] = [
-    { id: 'meter', kind: 'meter', label: 'Meter base', x: meterX, y: 8, w: 170, h: 116 },
-    { id: 'generator', kind: 'generator', label: 'Generator', x: genX, y: 8, w: 170, h: 116 },
-    { id: 'bay', kind: 'bay', label: 'ATS bay', x: atsBay.x, y: atsBay.y, w: atsBay.w, h: atsBay.h },
-    { id: 'panel', kind: 'panel', label: '200A panel', x: panelX, y: 348, w: 170, h: 156 },
-    { id: 'rods', kind: 'rods', label: 'Ground rods', x: panelSide === 'left' ? 220 : 18, y: 456, w: 150, h: 56 },
+    { id: 'meter', kind: 'meter', label: '200A Meter Base', x: meterX, y: 8, w: 172, h: 120 },
+    { id: 'generator', kind: 'generator', label: 'Standby Generator', x: genX, y: 8, w: 172, h: 120 },
+    { id: 'bay', kind: 'bay', label: 'ATS Bay', x: atsBay.x, y: atsBay.y, w: atsBay.w, h: atsBay.h },
+    { id: 'panel', kind: 'panel', label: '200A Main Panel', x: panelX, y: 360, w: 174, h: 168 },
+    { id: 'rods', kind: 'rods', label: 'Ground Rods', x: panelSide === 'left' ? 214 : 18, y: 452, w: 158, h: 76 },
   ]
 
   const meter = boxes[0]!
@@ -39,14 +43,14 @@ export function generateAtsWorkbench(seed: number): AtsScenario {
     ...atsLugs(atsBay),
     ...panelLugs(panel),
     ...generatorLugs(generator),
-    lug('rod-clamp', 'Rod clamp', rods.x + 70, rods.y + 20, 'green', 'ground'),
+    lug('rod-clamp', 'Ground Rod Acorn Clamp', 'CLAMP', rods.x + 79, rods.y + 24, 'green', 'ground', 'top'),
   ]
 
   return {
     kind: 'ats200',
     seed,
     title: '200A Service + SE-Rated ATS',
-    prompt: `Meter on the ${meterSide}, 200A panel on the ${panelSide}. Place the SE-rated ATS, snap Schedule 40 PVC, then land lug-to-lug conductors. Bond only at the ATS. Keep panel neutrals and grounds apart (250.24(B)). Service conductors: ${material}.`,
+    prompt: `Meter on ${meterSide}, 200A panel on ${panelSide}. 1) Place the 200A SE ATS, 2) snap all 3 PVC runs, 3) land ${material} service/feeder conductors, bond MBJ at ATS only, keep panel N & G isolated (250.24(B)).`,
     meterSide,
     panelSide,
     material,
@@ -54,7 +58,7 @@ export function generateAtsWorkbench(seed: number): AtsScenario {
     lugs,
     gauges: ['2/0 Cu', '4/0 Al', '6 AWG Cu', '4 AWG Cu'],
     atsBay,
-    canvas: { w: 390, h: 522 },
+    canvas: { w: 390, h: 540 },
   }
 }
 
@@ -63,19 +67,21 @@ export function simulateAts(scenario: AtsScenario, play: WorkbenchPlay): SimRepo
   const generator = liveAts(scenario, play, 'generator')
   const current = play.source === 'generator' ? generator : utility
   const checks = gradeAts(scenario, play, utility, generator)
-  const score = checks.filter((check) => check.ok).length
+  const score = checks.filter((item) => item.ok).length
   return {
-    passed: checks.every((check) => check.ok),
+    passed: checks.every((item) => item.ok),
     score,
     total: checks.length,
     shorted: current.shorted,
     lightOn: false,
-    outletLive: false,
     panelLive: current.panelLive,
     transfer: current.transfer,
     checks,
     lamps: [],
     energizedLugs: current.energized,
+    hotLugs: current.hotLugs,
+    returnLugs: current.returnLugs,
+    faultLugs: current.faultLugs,
   }
 }
 
@@ -88,9 +94,12 @@ export function liveAts(
   shorted: boolean
   transfer: SimReport['transfer']
   energized: string[]
+  hotLugs: string[]
+  returnLugs: string[]
+  faultLugs: string[]
   parent: Map<string, string>
 } {
-  const ids = scenario.lugs.map((lug) => lug.id)
+  const ids = scenario.lugs.map((entry) => entry.id)
   const edges: GraphEdge[] = [
     ...play.wires.map((wire) => ({ a: wire.a, b: wire.b })),
     ...atsInternals(play, source),
@@ -118,9 +127,21 @@ export function liveAts(
     sameNet(parent, 'panel-n-bar', neu) &&
     !sameNet(parent, 'panel-l1', otherL1)
   const transfer: SimReport['transfer'] = parallel ? 'parallel' : panelLive ? source : 'none'
-  const sources = source === 'utility' ? ['meter-l1', 'meter-l2', 'meter-n'] : ['gen-l1', 'gen-l2', 'gen-n']
-  const energized = ids.filter((id) => connectedToAny(parent, id, sources) || (play.atsMbj && connectedToAny(parent, id, ['ats-g-bar', 'rod-clamp'])))
-  return { panelLive, shorted, transfer, energized, parent }
+
+  const hotSources = [l1, l2]
+  const hotLugs =
+    !shorted && !parallel ? ids.filter((id) => connectedToAny(parent, id, hotSources)) : []
+  const returnLugs =
+    panelLive
+      ? ids.filter((id) => !GROUND_ONLY_LUGS.has(id) && sameNet(parent, id, neu))
+      : []
+  const faultLugs =
+    shorted || parallel
+      ? ids.filter((id) => connectedToAny(parent, id, [l1, l2, 'meter-l1', 'gen-l1']))
+      : []
+  const energized = [...new Set([...hotLugs, ...returnLugs])]
+
+  return { panelLive, shorted, transfer, energized, hotLugs, returnLugs, faultLugs, parent }
 }
 
 export function solveAts(scenario: AtsScenario): WorkbenchPlay {
@@ -173,7 +194,7 @@ function gradeAts(
   generator: ReturnType<typeof liveAts>,
 ): SimCheck[] {
   const parent = unionFind(
-    scenario.lugs.map((lug) => lug.id),
+    scenario.lugs.map((entry) => entry.id),
     [
       ...play.wires.map((wire) => ({ a: wire.a, b: wire.b })),
       ...(play.atsMbj ? [{ a: 'ats-n-bar', b: 'ats-g-bar' }] : []),
@@ -312,50 +333,60 @@ function isServicePair(wire: DrawnWire): boolean {
 
 function meterLugs(box: EquipmentBox): Lug[] {
   return [
-    lug('meter-l1', 'Meter L1', box.x + 40, box.y + 96, 'lug', 'hot'),
-    lug('meter-l2', 'Meter L2', box.x + 84, box.y + 96, 'lug', 'hot'),
-    lug('meter-n', 'Meter N', box.x + 128, box.y + 96, 'lug', 'neutral'),
+    lug('meter-l1', 'Meter Load L1', 'L1', box.x + 42, box.y + 100, 'lug', 'hot', 'bottom', 'lug'),
+    lug('meter-l2', 'Meter Load L2', 'L2', box.x + 86, box.y + 100, 'lug', 'hot', 'bottom', 'lug'),
+    lug('meter-n', 'Meter Neutral', 'N', box.x + 130, box.y + 100, 'lug', 'neutral', 'bottom', 'lug'),
   ]
 }
 
 function atsLugs(bay: { x: number; y: number; w: number; h: number }): Lug[] {
   return [
-    lug('ats-util-l1', 'ATS util L1', bay.x + 40, bay.y + 40, 'lug', 'hot'),
-    lug('ats-util-l2', 'ATS util L2', bay.x + 84, bay.y + 40, 'lug', 'hot'),
-    lug('ats-util-n', 'ATS util N', bay.x + 128, bay.y + 40, 'lug', 'neutral'),
-    lug('ats-gen-l1', 'ATS gen L1', bay.x + bay.w - 128, bay.y + 40, 'lug', 'hot'),
-    lug('ats-gen-l2', 'ATS gen L2', bay.x + bay.w - 84, bay.y + 40, 'lug', 'hot'),
-    lug('ats-gen-n', 'ATS gen N', bay.x + bay.w - 40, bay.y + 40, 'lug', 'neutral'),
-    lug('ats-load-l1', 'ATS load L1', bay.x + 40, bay.y + 140, 'lug', 'hot'),
-    lug('ats-load-l2', 'ATS load L2', bay.x + 84, bay.y + 140, 'lug', 'hot'),
-    lug('ats-load-n', 'ATS load N', bay.x + 128, bay.y + 140, 'lug', 'neutral'),
-    lug('ats-n-bar', 'ATS neutral bar', bay.x + 200, bay.y + 140, 'silver', 'neutral'),
-    lug('ats-g-bar', 'ATS ground bar', bay.x + 248, bay.y + 140, 'green', 'ground'),
-    lug('ats-mbj', 'ATS MBJ screw', bay.x + 300, bay.y + 140, 'green', 'mbj'),
+    lug('ats-util-l1', 'ATS Utility L1', 'L1', bay.x + 38, bay.y + 42, 'lug', 'hot', 'top', 'lug'),
+    lug('ats-util-l2', 'ATS Utility L2', 'L2', bay.x + 78, bay.y + 42, 'lug', 'hot', 'top', 'lug'),
+    lug('ats-util-n', 'ATS Utility N', 'N', bay.x + 118, bay.y + 42, 'lug', 'neutral', 'top', 'lug'),
+    lug('ats-gen-l1', 'ATS Generator L1', 'L1', bay.x + bay.w - 118, bay.y + 42, 'lug', 'hot', 'top', 'lug'),
+    lug('ats-gen-l2', 'ATS Generator L2', 'L2', bay.x + bay.w - 78, bay.y + 42, 'lug', 'hot', 'top', 'lug'),
+    lug('ats-gen-n', 'ATS Generator N', 'N', bay.x + bay.w - 38, bay.y + 42, 'lug', 'neutral', 'top', 'lug'),
+    lug('ats-load-l1', 'ATS Load L1', 'L1', bay.x + 38, bay.y + 150, 'lug', 'hot', 'bottom', 'lug'),
+    lug('ats-load-l2', 'ATS Load L2', 'L2', bay.x + 78, bay.y + 150, 'lug', 'hot', 'bottom', 'lug'),
+    lug('ats-load-n', 'ATS Load N', 'N', bay.x + 118, bay.y + 150, 'lug', 'neutral', 'bottom', 'lug'),
+    lug('ats-n-bar', 'ATS Neutral Bar', 'N BAR', bay.x + 196, bay.y + 150, 'silver', 'neutral', 'bottom'),
+    lug('ats-mbj', 'ATS Main Bonding Jumper (tap to bond)', 'MBJ', bay.x + 254, bay.y + 150, 'green', 'mbj', 'bottom'),
+    lug('ats-g-bar', 'ATS Ground Bar', 'G BAR', bay.x + 312, bay.y + 150, 'green', 'ground', 'bottom'),
   ]
 }
 
 function panelLugs(box: EquipmentBox): Lug[] {
   return [
-    lug('panel-l1', 'Panel main L1', box.x + 44, box.y + 36, 'lug', 'hot'),
-    lug('panel-l2', 'Panel main L2', box.x + 124, box.y + 36, 'lug', 'hot'),
-    lug('panel-n-bar', 'Panel neutral bar', box.x + 40, box.y + 124, 'silver', 'neutral'),
-    lug('panel-g-bar', 'Panel ground bar', box.x + 128, box.y + 124, 'green', 'ground'),
-    lug('panel-mbj', 'Panel MBJ screw', box.x + 84, box.y + 124, 'green', 'bond'),
+    lug('panel-l1', 'Panel Main L1', 'L1', box.x + 44, box.y + 38, 'lug', 'hot', 'top', 'lug'),
+    lug('panel-l2', 'Panel Main L2', 'L2', box.x + 130, box.y + 38, 'lug', 'hot', 'top', 'lug'),
+    lug('panel-n-bar', 'Panel Isolated Neutral Bar', 'N BAR', box.x + 38, box.y + 136, 'silver', 'neutral', 'bottom'),
+    lug('panel-mbj', 'Panel Bond Screw (keep open)', 'BOND', box.x + 87, box.y + 136, 'green', 'bond', 'bottom'),
+    lug('panel-g-bar', 'Panel Equipment Ground Bar', 'G BAR', box.x + 136, box.y + 136, 'green', 'ground', 'bottom'),
   ]
 }
 
 function generatorLugs(box: EquipmentBox): Lug[] {
   return [
-    lug('gen-l1', 'Gen L1', box.x + 32, box.y + 100, 'lug', 'hot'),
-    lug('gen-l2', 'Gen L2', box.x + 68, box.y + 100, 'lug', 'hot'),
-    lug('gen-n', 'Gen N', box.x + 104, box.y + 100, 'lug', 'neutral'),
-    lug('gen-g', 'Gen G', box.x + 140, box.y + 100, 'green', 'ground'),
+    lug('gen-l1', 'Generator L1', 'L1', box.x + 30, box.y + 100, 'lug', 'hot', 'bottom', 'lug'),
+    lug('gen-l2', 'Generator L2', 'L2', box.x + 67, box.y + 100, 'lug', 'hot', 'bottom', 'lug'),
+    lug('gen-n', 'Generator Neutral', 'N', box.x + 104, box.y + 100, 'lug', 'neutral', 'bottom', 'lug'),
+    lug('gen-g', 'Generator Ground', 'G', box.x + 141, box.y + 100, 'green', 'ground', 'bottom'),
   ]
 }
 
-function lug(id: string, label: string, x: number, y: number, screw: Lug['screw'], role: Lug['role']): Lug {
-  return { id, label, x, y, screw, role }
+function lug(
+  id: string,
+  label: string,
+  shortLabel: string,
+  x: number,
+  y: number,
+  screw: Lug['screw'],
+  role: Lug['role'],
+  side: LugSide,
+  visual: LugVisual = 'screw',
+): Lug {
+  return { id, label, shortLabel, x, y, screw, role, side, visual }
 }
 
 function check(id: string, ok: boolean, title: string, citation: string, explanation: string, detail: string): SimCheck {

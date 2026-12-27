@@ -67,16 +67,19 @@ export function tapLug(play: WorkbenchPlay, lugId: string): WorkbenchPlay {
   }
   if (!play.pendingLugId) return { ...play, pendingLugId: lugId }
   if (play.pendingLugId === lugId) return { ...play, pendingLugId: null }
+  const a = play.pendingLugId
+  const b = lugId
+  const filtered = play.wires.filter((entry) => !((entry.a === a && entry.b === b) || (entry.a === b && entry.b === a)))
   const wire: DrawnWire = {
-    id: `w-${play.wires.length + 1}-${play.pendingLugId}-${lugId}`,
-    a: play.pendingLugId,
-    b: lugId,
+    id: `w-${play.history.length + 1}-${a}-${b}`,
+    a,
+    b,
     color: play.color,
     gauge: play.gauge,
   }
   return {
     ...play,
-    wires: [...play.wires, wire],
+    wires: [...filtered, wire],
     pendingLugId: null,
     history: [...play.history, `wire:${wire.id}`],
   }

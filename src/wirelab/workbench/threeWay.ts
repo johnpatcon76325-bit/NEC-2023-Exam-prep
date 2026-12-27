@@ -1,10 +1,12 @@
-import { chance, createRng, pick, shuffle } from '../rng.ts'
-import { connectedToAny, sameNet, unionFind, type GraphEdge } from './graph.ts'
+import { createRng, pick, shuffle } from '../rng.ts'
+import { sameNet, unionFind, type GraphEdge } from './graph.ts'
 import type {
   DrawnWire,
   EquipmentBox,
   LampState,
   Lug,
+  LugSide,
+  LugVisual,
   SimCheck,
   SimReport,
   SwitchPos,
@@ -12,25 +14,24 @@ import type {
   WorkbenchPlay,
 } from './types.ts'
 
-const BOX_W = 176
-const BOX_H = 150
+const BOX_W = 172
+const BOX_H = 154
 const SLOTS = [
-  { x: 10, y: 42 },
-  { x: 204, y: 42 },
-  { x: 10, y: 198 },
-  { x: 204, y: 198 },
+  { x: 12, y: 74 },
+  { x: 206, y: 74 },
+  { x: 109, y: 248 },
 ]
 
 export function generateThreeWayWorkbench(seed: number): ThreeWayScenario {
   const rng = createRng(seed)
   const feed = pick(rng, ['sw1', 'sw2', 'light'] as const)
-  const order = shuffle(rng, ['sw1', 'sw2', 'light', 'outlet'] as const)
+  const order = shuffle(rng, ['sw1', 'sw2', 'light'] as const)
   const boxes: EquipmentBox[] = order.map((id, index) => {
     const slot = SLOTS[index] ?? SLOTS[0]!
     return {
       id,
-      kind: id === 'light' ? 'light' : id === 'outlet' ? 'outlet' : 'switch',
-      label: id === 'sw1' ? 'Switch 1' : id === 'sw2' ? 'Switch 2' : id === 'light' ? 'Light' : 'Outlet',
+      kind: id === 'light' ? 'light' : 'switch',
+      label: id === 'sw1' ? 'Switch 1' : id === 'sw2' ? 'Switch 2' : 'Light Fixture',
       x: slot.x,
       y: slot.y,
       w: BOX_W,
@@ -41,34 +42,33 @@ export function generateThreeWayWorkbench(seed: number): ThreeWayScenario {
   const feedBox: EquipmentBox = {
     id: 'feed',
     kind: 'feed',
-    label: `LINE · feed at ${feedLabel(feed)}`,
-    x: chance(rng) ? 10 : 204,
-    y: 4,
-    w: 176,
-    h: 34,
+    label: `120V LINE FEED · enters at ${feedLabel(feed)}`,
+    x: 18,
+    y: 8,
+    w: 354,
+    h: 46,
   }
 
   const lugs: Lug[] = [
-    lug('pwr-hot', 'LINE hot', feedBox.x + 36, feedBox.y + 18, 'black', 'hot'),
-    lug('pwr-neu', 'LINE neutral', feedBox.x + 88, feedBox.y + 18, 'silver', 'neutral'),
-    lug('pwr-gnd', 'LINE ground', feedBox.x + 140, feedBox.y + 18, 'green', 'ground'),
+    lug('pwr-hot', 'LINE hot (black)', 'HOT', feedBox.x + 86, feedBox.y + 32, 'black', 'hot', 'bottom'),
+    lug('pwr-neu', 'LINE neutral (white)', 'NEU', feedBox.x + 177, feedBox.y + 32, 'silver', 'neutral', 'bottom'),
+    lug('pwr-gnd', 'LINE ground (green)', 'GND', feedBox.x + 268, feedBox.y + 32, 'green', 'ground', 'bottom'),
     ...switchLugs('sw1', boxOf(boxes, 'sw1')),
     ...switchLugs('sw2', boxOf(boxes, 'sw2')),
-    ...deviceLugs('lt', boxOf(boxes, 'light')),
-    ...deviceLugs('out', boxOf(boxes, 'outlet')),
+    ...lightLugs(boxOf(boxes, 'light')),
   ]
 
   return {
     kind: 'threeWay',
     seed,
-    title: '3-Way Switch + Light + Constant-Hot Outlet',
-    prompt: `Power enters at ${feedLabel(feed)}. Boxes run ${order.join(' → ')}. Tap lug to lug and draw the actual conductors. Neutrals stay in both switch boxes (404.2(C)). The outlet stays constant-hot.`,
+    title: '3-Way Switch + Light',
+    prompt: `Power enters at ${feedLabel(feed)}. Wire both 3-way switches and the light, tying white neutrals together at each switch box wire nut (404.2(C)). Hit SIMULATE, then flip either switch to watch current flow.`,
     feed,
     order,
     boxes: [feedBox, ...boxes],
     lugs,
     gauges: ['14 AWG', '12 AWG'],
-    canvas: { w: 390, h: 356 },
+    canvas: { w: 390, h: 410 },
   }
 }
 
@@ -77,7 +77,7 @@ export function simulateThreeWay(scenario: ThreeWayScenario, play: WorkbenchPlay
   const lamps: LampState[] = (['up', 'down'] as SwitchPos[]).flatMap((sw1) =>
     (['up', 'down'] as SwitchPos[]).map((sw2) => {
       const live = liveThreeWay(play.wires, sw1, sw2)
-      return { sw1, sw2, lightOn: live.lightOn, outletLive: live.outletLive }
+      return { sw1, sw2, lightOn: live.lightOn }
     }),
   )
   const current = liveThreeWay(play.wires, play.sw1, play.sw2)
@@ -85,19 +85,21 @@ export function simulateThreeWay(scenario: ThreeWayScenario, play: WorkbenchPlay
     (['up', 'down'] as SwitchPos[]).some((sw2) => liveThreeWay(play.wires, sw1, sw2).shorted),
   )
   const checks = gradeThreeWay(play, lamps, shorted)
-  const score = checks.filter((check) => check.ok).length
+  const score = checks.filter((item) => item.ok).length
   return {
-    passed: checks.every((check) => check.ok),
+    passed: checks.every((item) => item.ok),
     score,
     total: checks.length,
     shorted,
     lightOn: current.lightOn,
-    outletLive: current.outletLive,
     panelLive: false,
     transfer: 'none',
     checks,
     lamps,
     energizedLugs: current.energized,
+    hotLugs: current.hotLugs,
+    returnLugs: current.returnLugs,
+    faultLugs: current.faultLugs,
   }
 }
 
@@ -105,7 +107,15 @@ export function liveThreeWay(
   wires: DrawnWire[],
   sw1: SwitchPos,
   sw2: SwitchPos,
-): { lightOn: boolean; outletLive: boolean; shorted: boolean; energized: string[]; parent: Map<string, string> } {
+): {
+  lightOn: boolean
+  shorted: boolean
+  energized: string[]
+  hotLugs: string[]
+  returnLugs: string[]
+  faultLugs: string[]
+  parent: Map<string, string>
+} {
   const ids = threeWayIds()
   const edges: GraphEdge[] = [
     ...wires.map((wire) => ({ a: wire.a, b: wire.b })),
@@ -117,41 +127,74 @@ export function liveThreeWay(
     sameNet(parent, 'pwr-hot', 'pwr-neu') ||
     sameNet(parent, 'pwr-hot', 'pwr-gnd') ||
     sameNet(parent, 'pwr-neu', 'pwr-gnd')
-  const hotLive = !shorted && connectedToAny(parent, 'pwr-hot', ['pwr-hot'])
   const lightOn =
-    hotLive && sameNet(parent, 'lt-hot', 'pwr-hot') && sameNet(parent, 'lt-neu', 'pwr-neu') && !sameNet(parent, 'lt-hot', 'lt-neu')
-  const outletLive =
-    hotLive &&
-    sameNet(parent, 'out-hot', 'pwr-hot') &&
-    sameNet(parent, 'out-neu', 'pwr-neu') &&
-    !sameNet(parent, 'out-hot', 'out-neu')
-  const energized = ids.filter(
-    (id) => sameNet(parent, id, 'pwr-hot') || sameNet(parent, id, 'pwr-neu') || sameNet(parent, id, 'pwr-gnd'),
-  )
-  return { lightOn, outletLive, shorted, energized, parent }
+    !shorted &&
+    sameNet(parent, 'lt-hot', 'pwr-hot') &&
+    sameNet(parent, 'lt-neu', 'pwr-neu') &&
+    !sameNet(parent, 'lt-hot', 'lt-neu')
+
+  const hotLugs = shorted ? [] : ids.filter((id) => sameNet(parent, id, 'pwr-hot'))
+  const returnLugs =
+    !shorted && lightOn ? ids.filter((id) => sameNet(parent, id, 'pwr-neu')) : []
+  const faultLugs = shorted
+    ? ids.filter((id) => sameNet(parent, id, 'pwr-hot') || sameNet(parent, id, 'pwr-neu'))
+    : []
+  const energized = [...new Set([...hotLugs, ...returnLugs])]
+
+  return { lightOn, shorted, energized, hotLugs, returnLugs, faultLugs, parent }
 }
 
 export function solveThreeWay(scenario: ThreeWayScenario): WorkbenchPlay {
   const feedCommon = scenario.feed === 'sw2' ? 'sw2-com' : 'sw1-com'
   const switchedCommon = scenario.feed === 'sw2' ? 'sw1-com' : 'sw2-com'
+
+  const neutralChain: Array<[string, string]> =
+    scenario.feed === 'sw2'
+      ? [
+          ['pwr-neu', 'sw2-neu'],
+          ['sw2-neu', 'sw1-neu'],
+          ['sw1-neu', 'lt-neu'],
+        ]
+      : scenario.feed === 'light'
+        ? [
+            ['pwr-neu', 'lt-neu'],
+            ['lt-neu', 'sw1-neu'],
+            ['sw1-neu', 'sw2-neu'],
+          ]
+        : [
+            ['pwr-neu', 'sw1-neu'],
+            ['sw1-neu', 'sw2-neu'],
+            ['sw2-neu', 'lt-neu'],
+          ]
+
+  const groundChain: Array<[string, string]> =
+    scenario.feed === 'sw2'
+      ? [
+          ['pwr-gnd', 'sw2-gnd'],
+          ['sw2-gnd', 'sw1-gnd'],
+          ['sw1-gnd', 'lt-gnd'],
+        ]
+      : scenario.feed === 'light'
+        ? [
+            ['pwr-gnd', 'lt-gnd'],
+            ['lt-gnd', 'sw1-gnd'],
+            ['sw1-gnd', 'sw2-gnd'],
+          ]
+        : [
+            ['pwr-gnd', 'sw1-gnd'],
+            ['sw1-gnd', 'sw2-gnd'],
+            ['sw2-gnd', 'lt-gnd'],
+          ]
+
   const wires: Array<[string, string, DrawnWire['color'], string]> = [
     ['pwr-hot', feedCommon, 'black', '14 AWG'],
     ['sw1-t1', 'sw2-t1', 'red', '14 AWG'],
     ['sw1-t2', 'sw2-t2', 'red', '14 AWG'],
     [switchedCommon, 'lt-hot', 'black', '14 AWG'],
-    ['pwr-neu', 'lt-neu', 'white', '14 AWG'],
-    ['lt-neu', 'out-neu', 'white', '14 AWG'],
-    ['out-neu', 'sw1-neu', 'white', '14 AWG'],
-    ['sw1-neu', 'sw2-neu', 'white', '14 AWG'],
-    ['pwr-hot', 'out-hot', 'black', '14 AWG'],
-    ['pwr-gnd', 'sw1-gnd', 'green', '14 AWG'],
-    ['sw1-gnd', 'sw2-gnd', 'green', '14 AWG'],
-    ['sw2-gnd', 'lt-gnd', 'green', '14 AWG'],
-    ['lt-gnd', 'out-gnd', 'green', '14 AWG'],
+    ...neutralChain.map(([a, b]): [string, string, DrawnWire['color'], string] => [a, b, 'white', '14 AWG']),
+    ...groundChain.map(([a, b]): [string, string, DrawnWire['color'], string] => [a, b, 'green', '14 AWG']),
   ]
-  if (scenario.feed === 'light') {
-    wires[0] = ['pwr-hot', 'sw1-com', 'black', '14 AWG']
-  }
+
   return {
     tool: 'wire',
     color: 'black',
@@ -185,19 +228,15 @@ function gradeThreeWay(play: WorkbenchPlay, lamps: LampState[], shorted: boolean
     play.wires.map((wire) => ({ a: wire.a, b: wire.b })),
   )
   const onCount = lamps.filter((lamp) => lamp.lightOn).length
-  const outletAlways = lamps.every((lamp) => lamp.outletLive)
   const sw1Toggles = paddleToggles(lamps, 'sw1')
   const sw2Toggles = paddleToggles(lamps, 'sw2')
 
   const neutralsAtSwitches = sameNet(parent, 'sw1-neu', 'pwr-neu') && sameNet(parent, 'sw2-neu', 'pwr-neu')
   const lightNeutral = sameNet(parent, 'lt-neu', 'pwr-neu')
-  const outletNeutral = sameNet(parent, 'out-neu', 'pwr-neu')
   const grounds =
     sameNet(parent, 'sw1-gnd', 'pwr-gnd') &&
     sameNet(parent, 'sw2-gnd', 'pwr-gnd') &&
-    sameNet(parent, 'lt-gnd', 'pwr-gnd') &&
-    sameNet(parent, 'out-gnd', 'pwr-gnd')
-  const outletHotAlways = sameNet(parent, 'out-hot', 'pwr-hot')
+    sameNet(parent, 'lt-gnd', 'pwr-gnd')
   const colorsOk = play.wires.every((wire) => colorFits(wire))
   const gaugeOk = play.wires.every((wire) => wire.gauge === '14 AWG' || wire.gauge === '12 AWG')
 
@@ -219,36 +258,30 @@ function gradeThreeWay(play: WorkbenchPlay, lamps: LampState[], shorted: boolean
       `Lamp ON in ${onCount} of 4 combinations. Switch 1 ${sw1Toggles ? 'toggles' : 'does not toggle'}; Switch 2 ${sw2Toggles ? 'toggles' : 'does not toggle'}.`,
     ),
     check(
-      'outlet-constant',
-      outletAlways && outletHotAlways && outletNeutral,
-      'Outlet tester stays live in every paddle position',
-      '200.10(B)',
-      'The duplex is constant-hot. Brass lands on the ungrounded conductor, silver on the grounded conductor, and neither switch may open that hot.',
-      outletAlways ? 'Tester LED stays lit through all four combinations.' : 'Outlet lost power in at least one switch combination.',
-    ),
-    check(
       'neutral-at-switches',
       neutralsAtSwitches && lightNeutral,
-      'Grounded conductor present at both lighting switch boxes',
+      'Neutrals tied through both switch boxes and to the light',
       '404.2(C)',
-      '2023 NEC 404.2(C) requires the grounded conductor at lighting switch locations so an electronic switch can use line-to-neutral voltage. Neutrals are never switched.',
-      neutralsAtSwitches ? 'Both switch boxes have the grounded conductor.' : 'A switch box is missing the 404.2(C) neutral.',
+      '2023 NEC 404.2(C) requires the grounded conductor at lighting switch locations. Tie incoming and outgoing white neutrals at each box wire nut without switching the neutral.',
+      neutralsAtSwitches && lightNeutral
+        ? 'Neutrals are tied at both switch boxes and reach the light.'
+        : 'A switch box wire nut or the light silver screw is missing neutral.',
     ),
     check(
       'grounds',
       grounds,
-      'Equipment ground to every device yoke',
+      'Equipment ground to both switch yokes and the light',
       '404.9(B)',
-      'Metal yokes and boxes are grounded. Land the equipment grounding conductor on the green screw at both switches, the light, and the outlet.',
-      grounds ? 'Every green screw is on the grounding net.' : 'A green screw is open.',
+      'Metal yokes and fixture frames must be grounded. Land the equipment grounding conductor on the green screw at both 3-way switches and the light fixture.',
+      grounds ? 'Every green ground screw is bonded to LINE ground.' : 'A green ground screw is open.',
     ),
     check(
       'colors-gauges',
       colorsOk && gaugeOk && play.wires.length > 0,
       'Identified conductors and branch-circuit gauge',
       '200.6',
-      'White or gray identifies the grounded conductor, green or bare identifies equipment ground, and 14 AWG or 12 AWG copper is the lighting-circuit range under 240.4(D).',
-      colorsOk && gaugeOk ? 'Colors and gauges match the branch circuit.' : 'A conductor color or gauge does not match its job.',
+      'White or gray identifies the grounded conductor, green or bare identifies equipment ground, and 14 AWG or 12 AWG copper fits lighting circuits under 240.4(D).',
+      colorsOk && gaugeOk ? 'Colors and gauges match the lighting circuit.' : 'A conductor color or gauge does not match its job.',
     ),
   ]
 }
@@ -287,27 +320,34 @@ function threeWayIds(): string[] {
     'lt-hot',
     'lt-neu',
     'lt-gnd',
-    'out-hot',
-    'out-neu',
-    'out-gnd',
   ]
 }
 
 function switchLugs(prefix: string, box: EquipmentBox): Lug[] {
   return [
-    lug(`${prefix}-com`, `${box.label} Common`, box.x + box.w / 2, box.y + 74, 'black', 'common'),
-    lug(`${prefix}-neu`, `${box.label} neutral`, box.x + 36, box.y + 74, 'silver', 'neutral'),
-    lug(`${prefix}-t1`, `${box.label} traveler`, box.x + 40, box.y + 112, 'brass', 'traveler'),
-    lug(`${prefix}-t2`, `${box.label} traveler`, box.x + box.w - 40, box.y + 112, 'brass', 'traveler'),
-    lug(`${prefix}-gnd`, `${box.label} ground`, box.x + box.w / 2, box.y + 134, 'green', 'ground'),
+    lug(`${prefix}-com`, `${box.label} Common (black screw)`, 'COM', box.x + 42, box.y + 58, 'black', 'common', 'left'),
+    lug(`${prefix}-gnd`, `${box.label} Ground (green screw)`, 'GND', box.x + 42, box.y + 102, 'green', 'ground', 'left'),
+    lug(`${prefix}-t1`, `${box.label} Traveler 1 (brass screw)`, 'T1', box.x + 130, box.y + 58, 'brass', 'traveler', 'right'),
+    lug(`${prefix}-t2`, `${box.label} Traveler 2 (brass screw)`, 'T2', box.x + 130, box.y + 102, 'brass', 'traveler', 'right'),
+    lug(
+      `${prefix}-neu`,
+      `${box.label} Neutral Wire Nut (tie neutrals)`,
+      'N TIE',
+      box.x + 86,
+      box.y + 136,
+      'silver',
+      'neutral',
+      'bottom',
+      'wirenut',
+    ),
   ]
 }
 
-function deviceLugs(prefix: 'lt' | 'out', box: EquipmentBox): Lug[] {
+function lightLugs(box: EquipmentBox): Lug[] {
   return [
-    lug(`${prefix}-hot`, `${box.label} hot`, box.x + 44, box.y + 112, 'brass', 'hot'),
-    lug(`${prefix}-neu`, `${box.label} neutral`, box.x + box.w - 44, box.y + 112, 'silver', 'neutral'),
-    lug(`${prefix}-gnd`, `${box.label} ground`, box.x + box.w / 2, box.y + 134, 'green', 'ground'),
+    lug('lt-hot', `${box.label} Hot (brass screw)`, 'HOT', box.x + 34, box.y + 78, 'brass', 'hot', 'left'),
+    lug('lt-neu', `${box.label} Neutral (silver screw)`, 'NEU', box.x + 138, box.y + 78, 'silver', 'neutral', 'right'),
+    lug('lt-gnd', `${box.label} Ground (green screw)`, 'GND', box.x + 86, box.y + 136, 'green', 'ground', 'bottom'),
   ]
 }
 
@@ -317,14 +357,24 @@ function boxOf(boxes: EquipmentBox[], id: string): EquipmentBox {
   return box
 }
 
-function lug(id: string, label: string, x: number, y: number, screw: Lug['screw'], role: Lug['role']): Lug {
-  return { id, label, x, y, screw, role }
+function lug(
+  id: string,
+  label: string,
+  shortLabel: string,
+  x: number,
+  y: number,
+  screw: Lug['screw'],
+  role: Lug['role'],
+  side: LugSide,
+  visual: LugVisual = 'screw',
+): Lug {
+  return { id, label, shortLabel, x, y, screw, role, side, visual }
 }
 
 function feedLabel(feed: ThreeWayScenario['feed']): string {
   if (feed === 'sw1') return 'Switch 1'
   if (feed === 'sw2') return 'Switch 2'
-  return 'the light'
+  return 'the Light'
 }
 
 function paddleToggles(lamps: LampState[], which: 'sw1' | 'sw2'): boolean {

@@ -1,41 +1,38 @@
+import type { LugSide } from './types.ts'
+
 export interface Point {
   x: number
   y: number
+  side?: LugSide
 }
 
-/** Orthogonal insulated-wire path with a lane offset so parallel runs stay readable. */
+/** Orthogonal insulated-wire path with side-exit stubs and lane offsets so parallel runs stay readable. */
 export function routeWire(a: Point, b: Point, lane: number): string {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const offset = ((lane % 7) - 3) * 7
+  const offset = ((lane % 7) - 3) * 6.5
+  const aExit = exitPoint(a, 14)
+  const bExit = exitPoint(b, 14)
 
-  if (Math.abs(dx) < 8) {
-    const midX = a.x + offset
-    return rounded([
-      a,
-      { x: midX, y: a.y },
-      { x: midX, y: b.y },
-      b,
-    ])
+  const dx = bExit.x - aExit.x
+  const dy = bExit.y - aExit.y
+
+  const points: Point[] = [a]
+  if (aExit.x !== a.x || aExit.y !== a.y) points.push(aExit)
+
+  if (Math.abs(dx) < 10) {
+    const midX = aExit.x + offset
+    points.push({ x: midX, y: aExit.y }, { x: midX, y: bExit.y })
+  } else if (Math.abs(dy) < 10) {
+    const midY = aExit.y + offset
+    points.push({ x: aExit.x, y: midY }, { x: bExit.x, y: midY })
+  } else {
+    const midY = (aExit.y + bExit.y) / 2 + offset
+    points.push({ x: aExit.x, y: midY }, { x: bExit.x, y: midY })
   }
 
-  if (Math.abs(dy) < 8) {
-    const midY = a.y + offset
-    return rounded([
-      a,
-      { x: a.x, y: midY },
-      { x: b.x, y: midY },
-      b,
-    ])
-  }
+  if (bExit.x !== b.x || bExit.y !== b.y) points.push(bExit)
+  points.push(b)
 
-  const midY = (a.y + b.y) / 2 + offset
-  return rounded([
-    a,
-    { x: a.x, y: midY },
-    { x: b.x, y: midY },
-    b,
-  ])
+  return rounded(dedupe(points), 9)
 }
 
 export function routePvc(a: Point, b: Point): string {
@@ -49,6 +46,25 @@ export function routePvc(a: Point, b: Point): string {
     ],
     16,
   )
+}
+
+function exitPoint(point: Point, distance: number): Point {
+  if (point.side === 'left') return { x: point.x - distance, y: point.y }
+  if (point.side === 'right') return { x: point.x + distance, y: point.y }
+  if (point.side === 'top') return { x: point.x, y: point.y - distance * 0.65 }
+  if (point.side === 'bottom') return { x: point.x, y: point.y + distance * 0.65 }
+  return point
+}
+
+function dedupe(points: Point[]): Point[] {
+  const result: Point[] = []
+  for (const point of points) {
+    const prev = result[result.length - 1]
+    if (!prev || Math.hypot(point.x - prev.x, point.y - prev.y) > 0.5) {
+      result.push(point)
+    }
+  }
+  return result
 }
 
 function rounded(points: Point[], radius = 10): string {
@@ -84,15 +100,15 @@ function along(from: Point, to: Point, distance: number): Point {
 }
 
 export const WIRE_STROKE: Record<string, string> = {
-  black: '#1a1a1a',
-  red: '#d7263d',
-  white: '#f4f1ea',
-  green: '#1f9d57',
+  black: '#23262b',
+  red: '#dc2626',
+  white: '#fbfaf6',
+  green: '#16a34a',
 }
 
 export const WIRE_EDGE: Record<string, string> = {
-  black: '#000000',
-  red: '#8d1020',
-  white: '#8a8478',
-  green: '#0d5c32',
+  black: '#0c0d10',
+  red: '#7f1d1d',
+  white: '#7a7468',
+  green: '#0c5228',
 }
