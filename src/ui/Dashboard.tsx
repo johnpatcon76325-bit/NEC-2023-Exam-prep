@@ -17,10 +17,20 @@ interface DashboardProps {
   onStart: () => void
   onResume: () => void
   onReset: () => void
+  onOpenMathLab: () => void
   onOpenWireLab: () => void
 }
 
-export function Dashboard({ state, today, queuedMisses, onStart, onResume, onReset, onOpenWireLab }: DashboardProps) {
+export function Dashboard({
+  state,
+  today,
+  queuedMisses,
+  onStart,
+  onResume,
+  onReset,
+  onOpenMathLab,
+  onOpenWireLab,
+}: DashboardProps) {
   const [open, setOpen] = useState(false)
   const status = todayStatus(state, today)
   const accuracy = accuracyPercent(state)
@@ -79,14 +89,26 @@ export function Dashboard({ state, today, queuedMisses, onStart, onResume, onRes
         </article>
       </section>
 
-      <section className="card">
-        <div className="card-head">
-          <h2>Wire Lab</h2>
-        </div>
-        <p className="stat-hint">Interactive lug-to-lug workbench for 3-way lighting and a 200A SE-rated ATS, plus the classic lab.</p>
-        <button className="secondary wl-open" type="button" data-testid="open-wirelab" onClick={onOpenWireLab}>
-          <span className="primary-title">Open Wire Lab</span>
-        </button>
+      <section className="pair">
+        <section className="card ml-dash-card">
+          <div className="card-head">
+            <h2>Math Lab</h2>
+          </div>
+          <p className="stat-hint">Equation walkthroughs + 3-problem drills cycling a 50-question NEC batch.</p>
+          <button className="secondary wl-open" type="button" data-testid="open-mathlab" onClick={onOpenMathLab}>
+            <span className="primary-title">Open Math Lab</span>
+          </button>
+        </section>
+
+        <section className="card ml-dash-card">
+          <div className="card-head">
+            <h2>Wire Lab</h2>
+          </div>
+          <p className="stat-hint">Interactive 3-way lighting &amp; 200A SE ATS workbench with visual correction.</p>
+          <button className="secondary wl-open" type="button" data-testid="open-wirelab" onClick={onOpenWireLab}>
+            <span className="primary-title">Open Wire Lab</span>
+          </button>
+        </section>
       </section>
 
       <section className="card">
